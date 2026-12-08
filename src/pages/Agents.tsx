@@ -99,7 +99,7 @@ function CreateDialog({ open, onOpenChange, mcpUrl, onCreated }: { open: boolean
       </Dialog>
     )
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="New token" description="The agent acts as you and sees only the projects you see. It can triage issues but can't change settings.">
+    <Dialog open={open} onOpenChange={onOpenChange} title="New token" description="The agent acts as you and sees only the projects you see. It can triage issues. An owner's token can also add projects, monitors and alert rules.">
       <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
         <Field label="Name" hint="Name it after the agent or machine. It shows on everything the agent writes." error={error ?? undefined}>
           {(id, d) => (
@@ -368,7 +368,7 @@ export function Agents() {
           <h2 className="text-sm font-medium text-foreground">MCP endpoint</h2>
           {data.tokens.length === 0 && (
             <p className="max-w-2xl text-sm text-muted-foreground">
-              Connect Claude Code, Codex, or another MCP client with a token to triage issues by link.
+              Connect Claude Code, Codex, or another MCP client with a token to triage issues by link and set up new projects.
             </p>
           )}
           <div className="flex max-w-2xl items-center gap-1 rounded-md border border-hairline bg-sidebar py-1 pr-1 pl-3">

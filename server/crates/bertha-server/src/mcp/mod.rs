@@ -1,8 +1,9 @@
-//! The MCP endpoint agents triage through: stateless Streamable HTTP at `/mcp`. Each
+//! The MCP endpoint agents triage and set projects up through: stateless Streamable HTTP at `/mcp`. Each
 //! POST carries one JSON-RPC message and gets one JSON answer; there are no sessions
 //! and no server-sent events. Only an access token (`Authorization: Bearer ba_…`) gets
 //! in: the session cookie that the app uses is ignored here.
 
+mod manage;
 mod render;
 mod tools;
 
@@ -44,6 +45,18 @@ lists them, so you see what the app did before it broke.
 the fix's pr (or its commit). Write when it's worth recording, not as a running log. Say what data was missing, if any.
 8. bertha watches the PR merge and resolves the issue when a production release contains it; the reply says so. \
 If it says bertha isn't watching the fix, update_issue with action fix_shipped once it's deployed.
+
+To set up an app bertha doesn't track yet:
+1. list_projects, in case it already has a project. One app is one project, across its environments.
+2. create_project with its name and where its code runs. It answers with the ingest key and the snippets that install the SDK.
+3. Install the SDK in the app with the snippet. Keep the key where the app keeps its other settings.
+4. Run or deploy it, then get_project: it says when bertha first heard from the app, and which release is running.
+5. update_project with a brief once you know the app: the stack, how to run it, known noise. Every later triage starts from it.
+6. save_monitor for its site, if it has one. get_alerts shows whether a rule already covers the project; save_alert_rule adds one.
+
+get_overview says how the apps are doing in one call; list_releases and list_monitors list what get_release and get_monitor read. \
+Creating and changing projects, monitors and alert rules is the owner's alone. \
+Rotating a key, deleting anything, alert destinations and the team stay in the app: say so when asked, with the link.
 
 add_note is for anything else people should read on the issue. Labels (update_issue with action label) group issues \
 across projects, like flaky-network or third-party; list_issues filters by them.

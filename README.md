@@ -129,7 +129,12 @@ one, and `update_triage` records what was found, tried and fixed, and how it end
 show in the issue's Triage section. `get_issue` includes the project's brief, the few
 lines the owner writes in project settings about the stack and known noise. `report_problem` and
 `request_feature` let an agent tell the owner when bertha itself got in its way; reports
-show under Settings → Agents. Each one that takes an issue
+show under Settings → Agents. An owner's token also sets things up: `create_project`
+answers with the ingest key and the SDK snippets, `get_project` says whether the app has
+connected, `update_project` writes the brief and other settings, `save_monitor` and
+`check_monitor` watch a site, and `get_alerts` and `save_alert_rule` cover alerting.
+`get_overview`, `list_releases` and `list_monitors` are the reads that go with them.
+Rotating a key, deleting anything, alert destinations and the team stay in the app. Each tool that takes an issue
 accepts a link, an id or a short id like `KILN-4F`, and answers in markdown with every
 frame of the mapped stack, the request with its query, breadcrumbs, the deployed commit
 and notes, and says plainly what the app didn't send. The server's instructions give agents the triage steps:
@@ -206,7 +211,9 @@ and every mutation returns a `Result` with named failure kinds.
 - Owner-only actions (keys, deleting projects, team, alerts, monitors) are checked on the
   server, and the app hides them from collaborators.
 - Agents use personal access tokens (`ba_…`) on `/mcp` only. bertha stores a hash, shows
-  the secret once, and the session cookie doesn't work there. Revoking a token or removing
+  the secret once, and the session cookie doesn't work there. A token acts as its member,
+  so an owner's token can create and change projects, monitors and alert rules, and a
+  collaborator's can't. Revoking a token or removing
   its member stops it at the next request.
 - The ingest key is the only secret an SDK holds, and it's public by design: a leaked key
   can send events up to the rate limit, and rotating it stops it at once.

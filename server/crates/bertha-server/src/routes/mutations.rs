@@ -214,16 +214,25 @@ async fn save_monitor(
     Session(v): Session,
     JsonBody(input): JsonBody<MonitorInput>,
 ) -> Reply<Monitor, SaveMonitorFailure> {
+    Ok(Json(save_monitor_checked(&s, &v, &input).await?))
+}
+
+/// Saves a monitor the way the app and an agent both do, first check included.
+pub(crate) async fn save_monitor_checked(
+    s: &AppState,
+    v: &Viewer,
+    input: &MonitorInput,
+) -> bertha_db::Result<Outcome<Monitor, SaveMonitorFailure>> {
     // Owner only: a monitor makes bertha request any URL it's given.
     if !v.is_owner() || !v.can_see(&input.project_id) {
-        return Err(ApiError::Forbidden);
+        return Err(bertha_db::Error::Forbidden);
     }
     let Some(url) = validate::monitor_url(&input.url) else {
-        return Ok(Json(Outcome::fail(SaveMonitorFailure::InvalidUrl)));
+        return Ok(Outcome::fail(SaveMonitorFailure::InvalidUrl));
     };
     let first =
-        if s.db.monitor_needs_check(&input).await? { Some(s.checker.check(&url, s.db.now()).await) } else { None };
-    Ok(Json(s.db.save_monitor(&v, &input, first.as_ref()).await?))
+        if s.db.monitor_needs_check(input).await? { Some(s.checker.check(&url, s.db.now()).await) } else { None };
+    s.db.save_monitor(v, input, first.as_ref()).await
 }
 
 async fn delete_monitor(
@@ -234,29 +243,35 @@ async fn delete_monitor(
     Ok(Json(s.db.delete_monitor(&v, &id).await?))
 }
 
-/// One check now, outside the schedule, after a fix. It counts like any other check:
-/// it can open or close an incident, and its next scheduled check moves back.
 async fn check_monitor(
     State(s): State<AppState>,
     Session(v): Session,
     Path(id): Path<String>,
 ) -> Reply<UptimeCheck, CheckMonitorNowFailure> {
-    let Some(m) = s.db.monitor_to_check(&v, &id).await? else {
-        return Ok(Json(Outcome::fail(CheckMonitorNowFailure::NotFound)));
-    };
+    Ok(Json(match check_monitor_now(&s, &v, &id).await? {
+        Some(check) => Outcome::Ok(check),
+        None => Outcome::fail(CheckMonitorNowFailure::NotFound),
+    }))
+}
+
+/// One check now, outside the schedule, after a fix. It counts like any other check:
+/// it can open or close an incident, and its next scheduled check moves back. `None`
+/// when the monitor doesn't exist (or isn't visible).
+pub(crate) async fn check_monitor_now(s: &AppState, v: &Viewer, id: &str) -> bertha_db::Result<Option<UptimeCheck>> {
+    let Some(m) = s.db.monitor_to_check(v, id).await? else { return Ok(None) };
     let at = s.db.now();
     let result = s.checker.check(&m.url, at).await;
     if let Some(t) = s.db.record_check(&m.id, &m.url, &result, at + m.interval).await? {
         crate::workers::changed(&s.live, &s.alerter, &t).await;
     }
-    Ok(Json(Outcome::Ok(UptimeCheck {
+    Ok(Some(UptimeCheck {
         at: IsoDate::from_millis(result.at),
         ok: result.ok,
         http_status: result.http_status.map(u32::from),
         response_ms: result.response_ms,
         error: result.error,
         region: result.region,
-    })))
+    }))
 }
 
 async fn save_rule(

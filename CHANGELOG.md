@@ -9,6 +9,29 @@ release by itself (see `deploy/README.md`).
 
 ## Unreleased
 
+### Upgrading
+
+- Tokens made by the owner can now change things beyond issues: add and edit projects,
+  monitors and alert rules (see Agents). They couldn't before, and the new-token dialog
+  said so. Revoke any owner token you wouldn't trust with that, under Settings → Agents.
+  Collaborators' tokens gain only reads of their own projects.
+
+### Agents
+
+- An agent can set an app up by itself. `create_project` answers with the ingest key and
+  the snippets that install the SDK, `get_project` says whether bertha has heard from the
+  app and what it's running, and `update_project` writes its brief, repo, log settings and
+  the rest.
+- `save_monitor` adds, edits and pauses uptime monitors, `check_monitor` runs a check now
+  (after a fix, say), and `list_monitors` lists them.
+- `get_alerts` shows the rules, destinations and the last alerts sent, and
+  `save_alert_rule` adds a rule or changes one, to destinations that already exist.
+- `get_overview` says how the apps are doing in one call, and `list_releases` lists
+  deploys.
+- All the writes are the owner's alone. Rotating a key, deleting anything, alert
+  destinations and the team stay in the app.
+- Tools that take a project accept a bertha link to it, as well as its key, name or id.
+
 ## 0.13.4 · 2026-11-25
 
 ### bertha

@@ -1,11 +1,12 @@
-//! The tools an agent triages with. Reads and the triage writes only, under the token
-//! owner's own access: no keys, team, alerts, monitors or project settings. Something
-//! out of the token's reach reads the same as something that doesn't exist.
+//! The tools an agent triages with, under the token owner's own access. Something out
+//! of the token's reach reads the same as something that doesn't exist. The tools that
+//! set projects, monitors and alert rules up are in `manage`.
 
 use bertha_core::api::{IssueChange, Outcome, TriageInput};
 use bertha_core::domain::{
     AgentReportKind, AssigneeFilter, Environment, EnvironmentFilter, IssueFilter, IssueSort, IssueStatus, IssueSummary,
-    Level, LogFilter, LogLevel, LogRange, Project, Snooze, StatusFilter, TimeRange, TriageFilter, TriageOutcome,
+    Level, LogFilter, LogLevel, LogRange, Monitor, Project, Snooze, StatusFilter, TimeRange, TriageFilter,
+    TriageOutcome,
 };
 use bertha_core::fixes::{github_repo, parse_pr};
 use bertha_core::ids::{EventId, IssueId, MemberId};
@@ -17,12 +18,12 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::render;
+use super::{manage, render};
 use crate::app::AppState;
 use crate::routes::mutations::{tell, tell_assignee};
 
 /// Markdown for the agent, or a message saying what went wrong and what to do.
-type Reply = Result<String, String>;
+pub(super) type Reply = Result<String, String>;
 
 const LIST_DEFAULT: usize = 25;
 const LIST_MAX: usize = 100;
@@ -34,7 +35,7 @@ const LOG_LINES_MAX: usize = 200;
 const ISSUE_REF: &str =
     "The issue: a bertha link like https://bertha.example.com/issues/i_…, its id, or its short id like KILN-4F.";
 
-fn read_only(title: &str) -> Value {
+pub(super) fn read_only(title: &str) -> Value {
     json!({ "title": title, "readOnlyHint": true, "openWorldHint": false })
 }
 
@@ -42,13 +43,21 @@ fn destructive(title: &str) -> Value {
     json!({ "title": title, "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false })
 }
 
-fn writes(title: &str, idempotent: bool) -> Value {
+pub(super) fn writes(title: &str, idempotent: bool) -> Value {
     json!({ "title": title, "readOnlyHint": false, "destructiveHint": false, "idempotentHint": idempotent, "openWorldHint": false })
 }
 
+/// Triage first, then setting things up, then the reports about bertha itself.
 pub fn list() -> Value {
-    json!([
-        {
+    let mut all = triage();
+    all.extend(manage::list());
+    all.extend(reports());
+    Value::Array(all)
+}
+
+fn triage() -> Vec<Value> {
+    vec![
+        json!({
             "name": "get_issue",
             "description": "Everything about one issue, as markdown: what it is, its project and repo, its labels, the project's brief, who is triaging it and what earlier triages found, tried and fixed, counts, the latest event's full stack trace (every frame, with source lines for the app's code and the throw), breadcrumbs, request with its query, user, the deployed commit, tags, deploys in the last 30 days, and activity with notes. It says plainly when the app didn't send something. Start triage here.",
             "inputSchema": {
@@ -57,8 +66,8 @@ pub fn list() -> Value {
                 "required": ["issue"],
             },
             "annotations": read_only("Get an issue"),
-        },
-        {
+        }),
+        json!({
             "name": "get_event",
             "description": "One event of an issue in full: the oldest, the latest, or one by id. Use it to compare events, or to step through them with the ids each answer gives.",
             "inputSchema": {
@@ -70,8 +79,8 @@ pub fn list() -> Value {
                 "required": ["issue"],
             },
             "annotations": read_only("Get an event"),
-        },
-        {
+        }),
+        json!({
             "name": "get_trace",
             "description": "The spans the apps sent for an event's trace (over OpenTelemetry), as an indented tree: each span's service, timing, status and attributes, which span the error happened in, the trace's other errors, and calls that failed into a service that sent no spans. Use it when an error depends on what another request or service did, or to see where the time went.",
             "inputSchema": {
@@ -83,8 +92,8 @@ pub fn list() -> Value {
                 "required": ["issue"],
             },
             "annotations": read_only("Get an event's trace"),
-        },
-        {
+        }),
+        json!({
             "name": "search_logs",
             "description": "Log lines the apps sent (info and up by default), oldest first, one each: time, level, project, message, fields, and the trace and event it belongs to. With issue (and event), the lines around that event: on its trace, or else its project's lines from 2 minutes before to 30 seconds after it. Otherwise the newest lines matching the search. Use it to see what an app did before an error, or how often something it logs happens.",
             "inputSchema": {
@@ -102,8 +111,8 @@ pub fn list() -> Value {
                 },
             },
             "annotations": read_only("Search logs"),
-        },
-        {
+        }),
+        json!({
             "name": "log_patterns",
             "description": "Log lines grouped by message once the numbers, ids, quoted strings and URLs are replaced, most lines first, up to 100: each pattern's count, level, first and last seen, and a sample. Use it to see what an app logs most, or how often a warning happens.",
             "inputSchema": {
@@ -116,8 +125,8 @@ pub fn list() -> Value {
                 },
             },
             "annotations": read_only("List log patterns"),
-        },
-        {
+        }),
+        json!({
             "name": "list_events",
             "description": "An issue's newest events, one line each: time, release, environment, request with its query, user, message, the first app frame and tags. Use it to see what the failing events have in common, then get_event for one in full.",
             "inputSchema": {
@@ -129,8 +138,8 @@ pub fn list() -> Value {
                 "required": ["issue"],
             },
             "annotations": read_only("List an issue's events"),
-        },
-        {
+        }),
+        json!({
             "name": "list_issues",
             "description": "Issues matching a filter, most recently seen first unless sorted otherwise. With no arguments: unresolved issues seen in the last 7 days, across every project you can see.",
             "inputSchema": {
@@ -150,8 +159,8 @@ pub fn list() -> Value {
                 },
             },
             "annotations": read_only("List issues"),
-        },
-        {
+        }),
+        json!({
             "name": "list_projects",
             "description": "The projects you can see, worst health first, with their keys, repos, sites, unresolved issues and uptime monitors, and which have a brief.",
             "inputSchema": {
@@ -161,8 +170,8 @@ pub fn list() -> Value {
                 },
             },
             "annotations": read_only("List projects"),
-        },
-        {
+        }),
+        json!({
             "name": "get_release",
             "description": "One deploy: its commit, the deploys either side of it, and the issues it brought, brought back or fixed.",
             "inputSchema": {
@@ -174,8 +183,8 @@ pub fn list() -> Value {
                 "required": ["release"],
             },
             "annotations": read_only("Get a release"),
-        },
-        {
+        }),
+        json!({
             "name": "get_monitor",
             "description": "One uptime monitor: its state, incidents, recent checks and the issues that started while it was down.",
             "inputSchema": {
@@ -186,8 +195,8 @@ pub fn list() -> Value {
                 "required": ["monitor"],
             },
             "annotations": read_only("Get a monitor"),
-        },
-        {
+        }),
+        json!({
             "name": "add_note",
             "description": "Adds a note to an issue's activity, for the people who triage it: the cause, the fix, the commit or PR. It shows as yours, through this token's name. Markdown is fine.",
             "inputSchema": {
@@ -199,8 +208,8 @@ pub fn list() -> Value {
                 "required": ["issue", "body"],
             },
             "annotations": writes("Add a note", false),
-        },
-        {
+        }),
+        json!({
             "name": "start_triage",
             "description": "Claims an issue before you dig in, so nobody else does the same work at the same time. It answers with the triage's id for update_triage. If someone else is on it, it says who and since when; take_over only if they've stopped. Calling it again through the same token resumes your own triage. A triage nobody updates for 2 hours goes stale and anyone can start a new one.",
             "inputSchema": {
@@ -212,8 +221,8 @@ pub fn list() -> Value {
                 "required": ["issue"],
             },
             "annotations": writes("Start triaging an issue", false),
-        },
-        {
+        }),
+        json!({
             "name": "update_triage",
             "description": "Writes down what your triage found, tried and fixed, for whoever meets this issue next. Write when it's worth recording, not as a running log. An outcome ends the triage: fixed (with the fix, and its pr or commit so bertha can resolve the issue when it ships), not_a_bug, cant_fix, needs_data (say what's missing) or abandoned. Each field replaces what was there; leave one out to keep it. Markdown is fine.",
             "inputSchema": {
@@ -230,8 +239,8 @@ pub fn list() -> Value {
                 "required": ["triage"],
             },
             "annotations": writes("Record a triage", true),
-        },
-        {
+        }),
+        json!({
             "name": "update_issue",
             "description": "Triage an issue. resolve_in_next_release is the usual one after a fix is merged: events from the build running now don't reopen it, events from the next one do. resolve is for a fix that's already deployed. fix_shipped marks a fixed triage's fix deployed, when bertha isn't watching it, and resolves the issue in the release running now. ignore is for noise that can't be fixed. snooze hides it until a time or for a number of events. assign needs assignee. label adds and removes labels (lowercase letters, digits and dashes, at most 10 an issue).",
             "inputSchema": {
@@ -248,8 +257,8 @@ pub fn list() -> Value {
                 "required": ["issue", "action"],
             },
             "annotations": writes("Triage an issue", true),
-        },
-        {
+        }),
+        json!({
             "name": "merge_issues",
             "description": "Folds issues that are the same error into one, when grouping split them (a different SDK, or a frame that moved). The others' events, counts, tags, users and notes move onto `into`, and the others are deleted. New events like theirs land on `into` too. It can't be undone, so compare the stacks with get_issue first. Only issues in the same project.",
             "inputSchema": {
@@ -261,8 +270,13 @@ pub fn list() -> Value {
                 "required": ["into", "issues"],
             },
             "annotations": destructive("Merge issues"),
-        },
-        {
+        }),
+    ]
+}
+
+fn reports() -> Vec<Value> {
+    vec![
+        json!({
             "name": "report_problem",
             "description": "Tells bertha's owner that bertha itself got in your way: a tool failed or answered wrongly, data you needed wasn't there, or a description misled you. Not for errors in the apps; those are issues. One report per problem, sent when you hit it. The owner reads it in bertha, with the issue you were on.",
             "inputSchema": {
@@ -276,8 +290,8 @@ pub fn list() -> Value {
                 "required": ["summary", "details"],
             },
             "annotations": writes("Report a problem with bertha", false),
-        },
-        {
+        }),
+        json!({
             "name": "request_feature",
             "description": "Asks bertha's owner for something bertha doesn't do yet that would have helped you: a tool, an argument, or data a tool could return. Say what you were trying to do and what you'd have done with it. The owner reads it in bertha, with the issue you were on.",
             "inputSchema": {
@@ -291,8 +305,8 @@ pub fn list() -> Value {
                 "required": ["summary", "details"],
             },
             "annotations": writes("Request a feature in bertha", false),
-        },
-    ])
+        }),
+    ]
 }
 
 /// Runs a tool. `None` when there's no tool by that name.
@@ -315,18 +329,18 @@ pub async fn call(s: &AppState, v: &Viewer, name: &str, args: &Value) -> Option<
         "merge_issues" => merge_issues(s, v, parse(args)).await,
         "report_problem" => report(s, v, AgentReportKind::Problem, parse(args)).await,
         "request_feature" => report(s, v, AgentReportKind::Request, parse(args)).await,
-        _ => return None,
+        _ => return manage::call(s, v, name, args).await,
     };
     Some(reply)
 }
 
 /// The arguments, or (as the tool's answer) what's wrong with them.
-fn parse<T: DeserializeOwned>(args: &Value) -> Result<T, String> {
+pub(super) fn parse<T: DeserializeOwned>(args: &Value) -> Result<T, String> {
     serde_json::from_value(args.clone()).map_err(|e| format!("The arguments don't fit this tool: {e}."))
 }
 
 /// Infrastructure failures, said the way the app says them.
-fn db_error(e: bertha_db::Error) -> String {
+pub(super) fn db_error(e: bertha_db::Error) -> String {
     match e {
         bertha_db::Error::Invalid(m) => m,
         bertha_db::Error::Forbidden => "Only the owner can do that. Nothing was changed.".to_owned(),
@@ -346,9 +360,9 @@ async fn issue_id(s: &AppState, v: &Viewer, reference: &str) -> Result<String, S
     })
 }
 
-async fn project_ref(s: &AppState, v: &Viewer, reference: &str) -> Result<Project, String> {
+pub(super) async fn project_ref(s: &AppState, v: &Viewer, reference: &str) -> Result<Project, String> {
     let projects = s.db.shell(v).await.map_err(db_error)?.projects;
-    let r = reference.trim();
+    let r = ref_segment(reference, "projects");
     let found =
         projects.iter().find(|p| p.id.0 == r || p.key.eq_ignore_ascii_case(r) || p.name.eq_ignore_ascii_case(r));
     match found {
@@ -538,7 +552,11 @@ struct ListArgs {
     triage: Option<String>,
 }
 
-fn choice<T>(value: Option<&str>, field: &str, parse: impl Fn(&str) -> Option<T>) -> Result<Option<T>, String> {
+pub(super) fn choice<T>(
+    value: Option<&str>,
+    field: &str,
+    parse: impl Fn(&str) -> Option<T>,
+) -> Result<Option<T>, String> {
     match value.map(str::trim).filter(|v| !v.is_empty()) {
         None => Ok(None),
         Some(v) => {
@@ -657,21 +675,21 @@ struct MonitorArgs {
 }
 
 async fn get_monitor(s: &AppState, v: &Viewer, args: Result<MonitorArgs, String>) -> Reply {
-    let a = args?;
-    let key = ref_segment(&a.monitor, "uptime");
-    let base = &s.config.public_url;
-    if let Some(d) = s.db.monitor_detail(v, key).await.map_err(db_error)? {
-        return Ok(render::monitor(&d, base));
-    }
-    let monitors = s.db.list_monitors(v).await.map_err(db_error)?.monitors;
-    let found = monitors
-        .iter()
-        .find(|m| m.name.eq_ignore_ascii_case(key) || m.url.trim_end_matches('/') == key.trim_end_matches('/'));
-    let Some(m) = found else {
-        return Err(format!("No monitor {key} in projects you can see."));
-    };
+    let m = monitor_ref(s, v, &args?.monitor).await?;
     let d = s.db.monitor_detail(v, &m.id.0).await.map_err(db_error)?.ok_or("That monitor is gone.")?;
-    Ok(render::monitor(&d, base))
+    Ok(render::monitor(&d, &s.config.public_url))
+}
+
+/// A monitor from its link, id, name or the URL it checks.
+pub(super) async fn monitor_ref(s: &AppState, v: &Viewer, reference: &str) -> Result<Monitor, String> {
+    let key = ref_segment(reference, "uptime");
+    let mut monitors = s.db.list_monitors(v).await.map_err(db_error)?.monitors;
+    let at = monitors.iter().position(|m| m.id.0 == key).or_else(|| {
+        monitors
+            .iter()
+            .position(|m| m.name.eq_ignore_ascii_case(key) || m.url.trim_end_matches('/') == key.trim_end_matches('/'))
+    });
+    at.map(|i| monitors.swap_remove(i)).ok_or_else(|| format!("No monitor {key} in projects you can see."))
 }
 
 #[derive(Deserialize)]

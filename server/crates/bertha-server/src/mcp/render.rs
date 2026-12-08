@@ -5,14 +5,19 @@
 use std::fmt::Write;
 
 use bertha_core::domain::{
-    Activity, Commit, Event, EventContext, EventCursor, EventLogs, EventTrace, FixState, FixWatch, Issue, IssueStatus,
-    IssueSummary, LogLine, LogList, LogPatternList, LogScope, Mechanism, Monitor, Navigation, Project, RelatedEvent,
-    Release, ReleaseSource, RequestInfo, Snooze, SpanStatus, StackFrame, TimeRange, TimeSeries, TraceSpan, Triage,
-    TriageOutcome, TriageState,
+    Activity, AlertDestination, AlertRule, AlertTrigger, Commit, Event, EventContext, EventCursor, EventLogs,
+    EventTrace, FixState, FixWatch, Issue, IssueStatus, IssueSummary, Kpi, LogLine, LogList, LogPatternList, LogScope,
+    Mechanism, Monitor, Navigation, Project, ProjectIds, ProjectSetup, RelatedEvent, Release, ReleaseSource,
+    RequestInfo, Runtime, Snooze, SpanStatus, StackFrame, TimeRange, TimeSeries, TraceSpan, Triage, TriageOutcome,
+    TriageState, UptimeCheck,
 };
+use bertha_core::fixes::not_watched;
 use bertha_core::grouping::is_injected;
 use bertha_core::ids::EventId;
-use bertha_core::pages::{IssueDetail, IssueList, MonitorDetail, ProjectsData, ReleaseDetail};
+use bertha_core::pages::{
+    AlertsData, CreatedProject, IssueDetail, IssueList, MonitorDetail, OverviewData, ProjectSettings, ProjectsData,
+    ReleaseDetail, ReleaseList, UptimeData,
+};
 
 /// Frames shown per exception, which is every frame bertha keeps.
 const FRAMES: usize = 100;
@@ -23,6 +28,10 @@ const ACTIVITY: usize = 30;
 /// Issues listed under a release or monitor.
 const RELATED: usize = 15;
 const CHECKS: usize = 20;
+/// Issues, deploys and deliveries listed by `get_overview` and `get_alerts`.
+const ATTENTION: usize = 25;
+const DEPLOYS: usize = 10;
+const DELIVERIES: usize = 20;
 /// Spans listed by `get_trace`, and the characters of each attribute value.
 const SPANS: usize = 400;
 const ATTRIBUTE_CHARS: usize = 240;
@@ -1008,7 +1017,7 @@ pub fn monitor(d: &MonitorDetail, base: &str) -> String {
     line!(out);
     line!(out, "- {}", monitor_line(m));
     line!(out, "- Project: {}", project_line(&d.project));
-    line!(out, "- Checked every {}s", m.interval_seconds);
+    line!(out, "- Checked every {}", every(m.interval_seconds));
     line!(out);
     if !d.incidents.is_empty() {
         line!(out, "## Incidents, newest first");
@@ -1023,15 +1032,413 @@ pub fn monitor(d: &MonitorDetail, base: &str) -> String {
         line!(out, "## Recent checks, newest first");
         line!(out);
         for c in d.checks.iter().take(CHECKS) {
-            let status = c.http_status.map(|s| format!("HTTP {s}")).unwrap_or_else(|| "no response".to_owned());
-            let ms = c.response_ms.map(|ms| format!(", {ms}ms")).unwrap_or_default();
-            let err = c.error.as_deref().map(|e| format!(", {e}")).unwrap_or_default();
-            let ok = if c.ok { "ok" } else { "failed" };
-            line!(out, "- {} {ok}: {status}{ms}{err} from {}", c.at.0, c.region);
+            line!(out, "- {} {}", c.at.0, check_line(c));
         }
         line!(out);
     }
     related(&mut out, "Issues that started or spiked during the latest incident", &d.related_issues, base);
+    out
+}
+
+/// `ok: HTTP 200, 120ms from fra`.
+pub fn check_line(c: &UptimeCheck) -> String {
+    let status = c.http_status.map(|s| format!("HTTP {s}")).unwrap_or_else(|| "no response".to_owned());
+    let ms = c.response_ms.map(|ms| format!(", {ms}ms")).unwrap_or_default();
+    let err = c.error.as_deref().map(|e| format!(", {e}")).unwrap_or_default();
+    let ok = if c.ok { "ok" } else { "failed" };
+    format!("{ok}: {status}{ms}{err} from {}", c.region)
+}
+
+/// `1 minute`, `5 minutes`.
+pub fn every(seconds: u32) -> String {
+    match seconds / 60 {
+        1 => "1 minute".to_owned(),
+        m if seconds.is_multiple_of(60) => format!("{m} minutes"),
+        _ => format!("{seconds}s"),
+    }
+}
+
+/// `list_monitors`: every monitor, under its project.
+pub fn monitors(d: &UptimeData, base: &str) -> String {
+    let mut out = String::new();
+    if d.monitors.is_empty() {
+        line!(out, "No monitors. save_monitor adds one.");
+        return out;
+    }
+    line!(out, "# Monitors");
+    line!(out);
+    for p in &d.projects {
+        let mut theirs = d.monitors.iter().filter(|m| m.project_id == p.id).peekable();
+        if theirs.peek().is_none() {
+            line!(out, "- **{}** (key {}): no monitor", p.name, p.key);
+            continue;
+        }
+        line!(out, "- **{}** (key {})", p.name, p.key);
+        for m in theirs {
+            line!(
+                out,
+                "  - {}, checked every {} · {base}/uptime/{}",
+                monitor_line(m),
+                every(m.interval_seconds),
+                m.id.0
+            );
+        }
+    }
+    out
+}
+
+/// `list_releases`: one line a deploy, with its project's key when they span projects.
+pub fn releases(list: &ReleaseList, only: Option<&Project>, shown: usize) -> String {
+    let mut out = String::new();
+    let of = only.map(|p| format!(" of {}", p.name)).unwrap_or_default();
+    if list.releases.is_empty() {
+        line!(
+            out,
+            "No releases{of} yet. The SDK reports one with each event and heartbeat; a deploy hook records when it went out."
+        );
+        return out;
+    }
+    line!(out, "# Releases{of}, newest first");
+    line!(out);
+    for r in list.releases.iter().take(shown) {
+        let key = match only {
+            Some(_) => String::new(),
+            None => {
+                list.projects.iter().find(|p| p.id == r.project_id).map(|p| format!("{}: ", p.key)).unwrap_or_default()
+            }
+        };
+        line!(
+            out,
+            "- {key}{} · {} new issues, {} regressed, {} events",
+            release_line(r),
+            r.new_issues,
+            r.regressed_issues,
+            r.event_count
+        );
+    }
+    if list.releases.len() > shown {
+        line!(out);
+        line!(out, "{} more not shown: name a project, or raise limit (up to 100).", list.releases.len() - shown);
+    }
+    out
+}
+
+/// `42 (was 30)`; uptime as a percentage.
+fn kpi(k: &Kpi, percent: bool) -> String {
+    if percent {
+        format!("{:.2}% (was {:.2}%)", k.value, k.previous)
+    } else {
+        format!("{} (was {})", k.value, k.previous)
+    }
+}
+
+/// `get_overview`: what needs attention first, then how everything is.
+pub fn overview(d: &OverviewData, base: &str) -> String {
+    let mut out = String::new();
+    let of = d.project.as_ref().map_or("every project you can see".to_owned(), |p| p.name.clone());
+    line!(out, "# Overview of {of}, last {}", range(d.range));
+    line!(out);
+    line!(out, "Against the {} before:", range(d.range));
+    line!(out, "- Events: {}", kpi(&d.kpis.events, false));
+    line!(out, "- New issues: {}", kpi(&d.kpis.new_issues, false));
+    line!(out, "- Regressions: {}", kpi(&d.kpis.regressions, false));
+    line!(out, "- Uptime: {}", kpi(&d.kpis.uptime, true));
+    line!(out);
+
+    line!(out, "## Monitors down or degraded");
+    line!(out);
+    if d.monitors_attention.is_empty() {
+        line!(out, "None.");
+    }
+    for m in &d.monitors_attention {
+        line!(out, "- {} · {base}/uptime/{}", monitor_line(m), m.id.0);
+    }
+    line!(out);
+
+    line!(out, "## Issues that need attention");
+    line!(out);
+    if d.attention.is_empty() {
+        line!(out, "None: nothing new, regressed or spiking.");
+    }
+    for s in d.attention.iter().take(ATTENTION) {
+        line!(out, "{}", summary_line(s, base));
+    }
+    if d.attention.len() > ATTENTION {
+        line!(out, "({} more not shown; list_issues finds them.)", d.attention.len() - ATTENTION);
+    }
+    line!(out);
+
+    if !d.releases.is_empty() {
+        line!(out, "## Deploys, newest first");
+        line!(out);
+        for r in d.releases.iter().take(DEPLOYS) {
+            let key = d.projects.iter().find(|p| p.id == r.project_id).map(|p| p.key.as_str()).unwrap_or_default();
+            line!(out, "- {key}: {} · {} new issues, {} regressed", release_line(r), r.new_issues, r.regressed_issues);
+        }
+        if d.releases.len() > DEPLOYS {
+            line!(out, "({} more not shown; list_releases has them.)", d.releases.len() - DEPLOYS);
+        }
+        line!(out);
+    }
+
+    if let Some(brief) = d.brief.as_deref() {
+        line!(out, "## Brief");
+        line!(out);
+        quote(&mut out, brief);
+        line!(out);
+    }
+    if d.project.is_none() {
+        line!(out, "## Projects, worst health first");
+        line!(out);
+        for p in &d.projects {
+            let events = d.project_events.get(&p.id.0).copied().unwrap_or(0);
+            line!(
+                out,
+                "- **{}** (key {}): {}, {} unresolved issues, {events} events in range",
+                p.name,
+                p.key,
+                p.health,
+                p.unresolved_issues
+            );
+        }
+    }
+    out
+}
+
+fn list_of<T: std::fmt::Display>(items: &[T]) -> String {
+    items.iter().map(T::to_string).collect::<Vec<_>>().join(", ")
+}
+
+/// `1.2 MB`, `340 kB`, `12 bytes`.
+fn bytes(n: u32) -> String {
+    match n {
+        0..1_000 => format!("{n} bytes"),
+        1_000..1_000_000 => format!("{} kB", n / 1_000),
+        _ => format!("{:.1} MB", f64::from(n) / 1_000_000.0),
+    }
+}
+
+/// Whether bertha has heard from the app, and what it's running.
+fn connection(out: &mut String, setup: &ProjectSetup) {
+    match &setup.connection {
+        None => line!(out, "- Connected: not yet. Nothing has arrived with its key."),
+        Some(c) => {
+            line!(out, "- Connected: since {}, first by {}", c.at.0, c.via);
+            match &c.running {
+                Some(r) => {
+                    line!(
+                        out,
+                        "- Running: {} in {}, last heard from at {}",
+                        r.release,
+                        r.environment,
+                        r.last_seen_at.0
+                    );
+                }
+                None => line!(out, "- Running: no release reported yet"),
+            }
+        }
+    }
+    match &setup.first_event_at {
+        Some(at) => line!(out, "- First error event: {}", at.0),
+        None => line!(out, "- First error event: none yet"),
+    }
+}
+
+/// The key and the snippets that install the SDK with it.
+fn setup(out: &mut String, setup: &ProjectSetup) {
+    line!(out, "## Setup");
+    line!(out);
+    line!(out, "Ingest key: `{}`. The SDK sends with it; it only lets an app write to this project.", setup.ingest_key);
+    for snippet in &setup.snippets {
+        line!(out);
+        line!(out, "### {}", snippet.label);
+        line!(out);
+        fence(out, snippet.code.trim_end());
+    }
+    line!(out);
+}
+
+/// `get_project`, and what `update_project` answers with (without the setup).
+pub fn project(d: &ProjectSettings, base: &str, with_setup: bool) -> String {
+    let p = &d.project;
+    let mut out = String::new();
+    line!(out, "# {}", p.name);
+    line!(out);
+    line!(out, "- Project: {}", project_line(p));
+    if let Some(client) = &p.client {
+        line!(out, "- Client: {client}");
+    }
+    line!(out, "- Runtimes: {} · environments: {}", list_of(&p.runtimes), list_of(&p.environments));
+    let last = p.last_event_at.as_ref().map(|t| format!(", last event {}", t.0)).unwrap_or_default();
+    line!(out, "- Health: {}, {} unresolved issues{last}", p.health, p.unresolved_issues);
+    connection(&mut out, &d.setup);
+    if p.runtimes.contains(&Runtime::Browser) {
+        match (&d.setup.source_maps.latest_release, d.setup.source_maps.uploaded) {
+            (Some(r), true) => line!(out, "- Source maps: uploaded for {r}, its latest release"),
+            (Some(r), false) => {
+                line!(out, "- Source maps: none for {r}, its latest release, so its browser stacks stay minified");
+            }
+            (None, _) => line!(out, "- Source maps: no release yet"),
+        }
+    }
+    match not_watched(d.fix_watching) {
+        None => line!(out, "- Fixes: watched on GitHub, so a fixed triage's PR resolves its issue when it ships"),
+        Some(why) => line!(out, "- Fixes: not watched. {why}"),
+    }
+    let oldest = d.log_usage.oldest.as_ref().map(|t| format!(", oldest {}", t.0)).unwrap_or_default();
+    let dropped = match d.log_usage.dropped_today {
+        0 => String::new(),
+        n => format!(", {n} dropped today over its limit"),
+    };
+    line!(
+        out,
+        "- Logs: keeps {} and up for {} days; {} lines ({}) kept{oldest}{dropped}",
+        d.logs.min_level,
+        d.logs.retention_days,
+        d.log_usage.lines,
+        bytes(d.log_usage.bytes)
+    );
+    line!(out, "- {base}/projects/{}", p.id.0);
+    line!(out);
+
+    line!(out, "## Monitors");
+    line!(out);
+    if d.monitors.is_empty() {
+        line!(out, "None. save_monitor adds one.");
+    }
+    for m in &d.monitors {
+        line!(out, "- {}, checked every {}", monitor_line(m), every(m.interval_seconds));
+    }
+    line!(out);
+
+    line!(out, "## Brief");
+    line!(out);
+    match d.brief.as_deref() {
+        Some(brief) => quote(&mut out, brief),
+        None => {
+            line!(out, "None. update_project writes one: what anyone triaging this app should know before they start.")
+        }
+    }
+    line!(out);
+    if with_setup {
+        setup(&mut out, &d.setup);
+    }
+    out
+}
+
+/// What `create_project` answers with: the key, the snippets and what to do next.
+pub fn created_project(c: &CreatedProject, base: &str) -> String {
+    let p = &c.project;
+    let mut out = String::new();
+    line!(out, "Created {}. Nothing has arrived with its key yet.", project_line(p));
+    line!(out);
+    line!(out, "- Runtimes: {} · environments: {}", list_of(&p.runtimes), list_of(&p.environments));
+    line!(out, "- {base}/projects/{}", p.id.0);
+    line!(out);
+    setup(&mut out, &c.setup);
+    line!(out, "## Next");
+    line!(out);
+    line!(out, "1. Install the SDK in the app with the snippet above, and run or deploy it.");
+    line!(out, "2. get_project with {} says when bertha first hears from it, and what it's running.", p.key);
+    line!(out, "3. update_project writes its brief, once you know the app.");
+    line!(out, "4. save_monitor watches its site. get_alerts shows whether a rule already covers it.");
+    out
+}
+
+pub fn destination_name(d: &AlertDestination) -> String {
+    match d {
+        AlertDestination::Email { address, .. } => address.clone(),
+        AlertDestination::Webhook { label, .. } => format!("{label} (webhook)"),
+    }
+}
+
+fn trigger(rule: &AlertRule, t: AlertTrigger) -> String {
+    match (t, &rule.spike, &rule.log_match) {
+        (AlertTrigger::Spike, Some(s), _) => {
+            format!("spike ({} events of an issue in {}m)", s.events, s.within_minutes)
+        }
+        (AlertTrigger::LogMatch, _, Some(m)) => {
+            let what = if m.query.is_empty() { String::new() } else { format!("`{}` ", m.query) };
+            format!("log_match ({what}at {} and up, {} lines in {}m)", m.min_level, m.count, m.within_minutes)
+        }
+        (other, _, _) => other.as_str().to_owned(),
+    }
+}
+
+/// One rule: what fires it, for what, where it goes and when it last did.
+pub fn rule_line(r: &AlertRule, d: &AlertsData) -> String {
+    let triggers: Vec<String> = r.triggers.iter().map(|t| trigger(r, *t)).collect();
+    let projects = match &r.project_ids {
+        ProjectIds::All => "every project".to_owned(),
+        ProjectIds::Some(ids) => ids
+            .iter()
+            .map(|id| d.projects.iter().find(|p| p.id == *id).map_or(id.0.as_str(), |p| p.key.as_str()))
+            .collect::<Vec<_>>()
+            .join(", "),
+    };
+    let environments =
+        if r.environments.is_empty() { "every environment".to_owned() } else { list_of(&r.environments) };
+    let to: Vec<String> = r
+        .destination_ids
+        .iter()
+        .map(|id| d.destinations.iter().find(|x| x.id() == id).map_or_else(|| id.0.clone(), destination_name))
+        .collect();
+    let fired = r.last_fired_at.as_ref().map_or("never fired".to_owned(), |t| format!("last fired {}", t.0));
+    format!(
+        "- **{}** (id `{}`, {}): on {} · for {projects}, {environments} · to {} · {fired}",
+        r.name,
+        r.id.0,
+        if r.enabled { "on" } else { "off" },
+        triggers.join(", "),
+        to.join(", ")
+    )
+}
+
+/// `get_alerts`: the rules, where alerts can go, and what bertha last tried to send.
+pub fn alerts(d: &AlertsData, base: &str) -> String {
+    let mut out = String::new();
+    line!(out, "# Alerts");
+    line!(out);
+    line!(out, "## Rules");
+    line!(out);
+    if d.rules.is_empty() {
+        line!(out, "None, so nothing alerts anyone. save_alert_rule adds one.");
+    }
+    for r in &d.rules {
+        line!(out, "{}", rule_line(r, d));
+    }
+    line!(out);
+    line!(out, "## Destinations");
+    line!(out);
+    if d.destinations.is_empty() {
+        line!(out, "None. Add one in bertha under Alerts: {base}/alerts");
+    }
+    for x in &d.destinations {
+        match x {
+            AlertDestination::Email { id, address } => line!(out, "- {address} (email, id `{}`)", id.0),
+            AlertDestination::Webhook { id, label, .. } => line!(out, "- {label} (webhook, id `{}`)", id.0),
+        }
+    }
+    line!(out);
+    line!(out, "## Last alerts sent, newest first");
+    line!(out);
+    if d.deliveries.is_empty() {
+        line!(out, "None yet.");
+    }
+    for x in d.deliveries.iter().take(DELIVERIES) {
+        let rule = d.rules.iter().find(|r| r.id == x.rule_id).map_or("a deleted rule", |r| r.name.as_str());
+        let to = d
+            .destinations
+            .iter()
+            .find(|dest| *dest.id() == x.destination_id)
+            .map_or_else(|| "a deleted destination".to_owned(), destination_name);
+        let how = match (&x.error, x.ok) {
+            (_, true) => "delivered".to_owned(),
+            (Some(e), false) => format!("failed: {e}"),
+            (None, false) => "failed".to_owned(),
+        };
+        line!(out, "- {} {}: {how} to {to}, by {rule}", x.at.0, one_line(&x.summary));
+    }
     out
 }
 

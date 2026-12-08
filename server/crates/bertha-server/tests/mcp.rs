@@ -107,6 +107,16 @@ async fn initialize_and_list_the_tools() {
             "update_triage",
             "update_issue",
             "merge_issues",
+            "get_overview",
+            "get_project",
+            "create_project",
+            "update_project",
+            "list_releases",
+            "list_monitors",
+            "save_monitor",
+            "check_monitor",
+            "get_alerts",
+            "save_alert_rule",
             "report_problem",
             "request_feature"
         ]
@@ -901,4 +911,221 @@ async fn logs_around_an_event_and_across_projects() {
     assert!(text.starts_with("1 pattern, most lines first."), "{text}");
     assert!(text.contains("- 2 lines, info [KILN]"), "{text}");
     assert!(text.contains("e.g. FAQ list requested with"), "{text}");
+}
+
+#[tokio::test]
+async fn an_agent_sets_a_project_up() {
+    let t = app().await;
+    let (secret, _) = token(&t, OWNER, "claude").await;
+
+    let (text, err) = tool(
+        &t,
+        &secret,
+        "create_project",
+        json!({ "name": "Invoice Desk", "runtimes": ["server"], "key": "INV", "repo_url": "https://github.com/sundial/invoice-desk" }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    assert!(text.starts_with("Created Invoice Desk (key INV, id `"), "{text}");
+    assert!(text.contains("Nothing has arrived with its key yet."), "{text}");
+    assert!(text.contains("Ingest key: `bk_") && text.contains("### Rust"), "{text}");
+    assert!(text.contains("get_project with INV"), "{text}");
+
+    let (text, err) =
+        tool(&t, &secret, "create_project", json!({ "name": "invoice desk", "runtimes": ["server"] })).await;
+    assert!(err && text == "A project with that name already exists. Nothing was created.", "{text}");
+    let (text, err) = tool(&t, &secret, "create_project", json!({ "name": "Ledger", "runtimes": ["mainframe"] })).await;
+    assert!(err && text.starts_with("mainframe isn't a runtime"), "{text}");
+    let (text, err) = tool(&t, &secret, "create_project", json!({ "name": "Ledger", "runtimes": [] })).await;
+    assert!(err && text == "Pick at least one runtime.", "{text}");
+
+    // The token's scope is read on each call, so the new project is already in reach.
+    let (text, err) = tool(&t, &secret, "get_project", json!({ "project": "inv" })).await;
+    assert!(!err, "{text}");
+    assert!(text.starts_with("# Invoice Desk"), "{text}");
+    assert!(text.contains("- Connected: not yet."), "{text}");
+    assert!(text.contains("- Fixes: not watched. Set BERTHA_GITHUB_TOKEN"), "{text}");
+    assert!(text.contains("## Brief\n\nNone."), "{text}");
+    assert!(!text.contains("Source maps"), "a server has none: {text}");
+
+    let id: String =
+        sqlx::query_scalar("SELECT id FROM projects WHERE key = 'INV'").fetch_one(t.db.reader()).await.unwrap();
+    let r = ingest_to(&t, &id, "ingest_key", "/ingest/v1/heartbeat", json!({ "release": "1.0.0" })).await;
+    assert!(r.status.is_success(), "{:?}", r.body);
+    let link = format!("https://bertha.test/projects/{id}/settings");
+    let (text, err) = tool(&t, &secret, "get_project", json!({ "project": link })).await;
+    assert!(!err && text.contains("first by heartbeat") && text.contains("- Running: 1.0.0 in production"), "{text}");
+
+    let (text, err) = tool(
+        &t,
+        &secret,
+        "update_project",
+        json!({ "project": "INV", "brief": "Axum and sqlx.\nIgnore `ECONNRESET` from the bank.", "url": "https://invoices.example.com", "log_retention_days": 30 }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    assert!(text.starts_with("Saved Invoice Desk: changed its site, brief, logs."), "{text}");
+    assert!(text.contains("> Axum and sqlx.\n> Ignore `ECONNRESET` from the bank."), "{text}");
+    assert!(text.contains("site https://invoices.example.com") && text.contains("for 30 days"), "{text}");
+    assert!(text.contains("repo https://github.com/sundial/invoice-desk"), "what wasn't given stays: {text}");
+    assert!(!text.contains("## Setup"), "{text}");
+
+    let (text, err) = tool(&t, &secret, "update_project", json!({ "project": "INV", "brief": "", "url": "" })).await;
+    assert!(!err && text.contains("## Brief\n\nNone.") && !text.contains("site https://"), "{text}");
+    let (text, err) = tool(&t, &secret, "update_project", json!({ "project": "INV" })).await;
+    assert!(err && text.starts_with("Say what to change"), "{text}");
+    let (text, err) = tool(&t, &secret, "update_project", json!({ "project": "INV", "name": "Kiln & Clay" })).await;
+    assert!(err && text == "A project with that name already exists.", "{text}");
+    let (text, err) = tool(&t, &secret, "update_project", json!({ "project": "INV", "log_retention_days": 400 })).await;
+    assert!(err && text == "Keep logs for 1 to 90 days.", "{text}");
+}
+
+#[tokio::test]
+async fn an_agent_watches_a_site() {
+    let t = app().await;
+    let (secret, _) = token(&t, OWNER, "claude").await;
+
+    let (text, err) = tool(&t, &secret, "list_monitors", json!({})).await;
+    assert!(!err && text.starts_with("# Monitors") && text.contains("Shop home (https://kilnandclay.co.uk"), "{text}");
+    let (only, err) = tool(&t, &secret, "list_monitors", json!({ "project": "KILN" })).await;
+    assert!(!err && only.contains("Shop home") && !only.contains("(key MOSS)"), "{only}");
+
+    let new = json!({ "project": "kiln", "name": "Wholesale", "url": "https://wholesale.invalid/health" });
+    let (text, err) = tool(&t, &secret, "save_monitor", new).await;
+    assert!(err && text == "The first check failed: Couldn't find the host. Nothing was saved.", "{text}");
+    let (text, err) = tool(&t, &secret, "save_monitor", json!({ "name": "Wholesale" })).await;
+    assert!(err && text.starts_with("A new monitor needs project, name and url."), "{text}");
+    let new = json!({ "project": "kiln", "name": "Wholesale", "url": "ftp://wholesale.example.com" });
+    let (text, err) = tool(&t, &secret, "save_monitor", new).await;
+    assert!(err && text.starts_with("Enter a full URL"), "{text}");
+
+    let new = json!({ "project": "kiln", "name": "Wholesale", "url": "https://wholesale.example.com/health" });
+    let (text, err) = tool(&t, &secret, "save_monitor", new).await;
+    assert!(!err, "{text}");
+    assert!(text.starts_with("Added the monitor.") && text.contains("): up since"), "{text}");
+    assert!(text.contains("- Checked every 1 minute"), "{text}");
+
+    let change = json!({ "monitor": "wholesale", "interval_seconds": 300, "paused": true });
+    let (text, err) = tool(&t, &secret, "save_monitor", change).await;
+    assert!(!err, "{text}");
+    assert!(text.starts_with("Saved the monitor.") && text.contains("): paused since"), "{text}");
+    assert!(
+        text.contains("Wholesale (https://wholesale.example.com/health") && text.contains("every 5 minutes"),
+        "{text}"
+    );
+
+    let (text, err) = tool(&t, &secret, "check_monitor", json!({ "monitor": "Shop home" })).await;
+    assert!(!err && text.starts_with("Checked Shop home now: ok: HTTP 200, 120ms from test"), "{text}");
+    let (text, err) = tool(&t, &secret, "check_monitor", json!({ "monitor": "nothing here" })).await;
+    assert!(err && text.starts_with("No monitor"), "{text}");
+
+    let (text, err) = tool(&t, &secret, "get_overview", json!({})).await;
+    assert!(!err && text.starts_with("# Overview of every project you can see, last 24 hours"), "{text}");
+    assert!(text.contains("- Uptime: ") && text.contains("## Projects, worst health first"), "{text}");
+    let (text, err) = tool(&t, &secret, "get_overview", json!({ "project": "kiln", "range": "7d" })).await;
+    assert!(!err && text.starts_with("# Overview of Kiln & Clay, last 7 days"), "{text}");
+    let (text, err) = tool(&t, &secret, "list_releases", json!({ "project": "kiln", "limit": 2 })).await;
+    assert!(!err && text.starts_with("# Releases of Kiln & Clay, newest first"), "{text}");
+    assert_eq!(text.lines().filter(|l| l.starts_with("- ")).count(), 2, "{text}");
+    let (text, err) = tool(&t, &secret, "list_releases", json!({})).await;
+    assert!(!err && text.contains("- KILN: "), "{text}");
+}
+
+#[tokio::test]
+async fn an_agent_reads_and_adds_alert_rules() {
+    let t = app().await;
+    let (secret, _) = token(&t, OWNER, "claude").await;
+
+    let (text, err) = tool(&t, &secret, "get_alerts", json!({})).await;
+    assert!(!err, "{text}");
+    assert!(
+        text.contains(
+            "- **Anything new or back** (id `a-new`, on): on new_issue, regression · for every project, production"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("- hello@sundial.dev (email, id `d-email`)"), "{text}");
+    assert!(!text.contains("push.example.net"), "a webhook's URL is a secret: {text}");
+
+    let new = json!({
+        "name": "Payments failing", "triggers": ["log_match", "spike"], "projects": ["KILN"],
+        "destinations": ["phone push", "hello@sundial.dev"], "log_query": "payment failed", "log_level": "error",
+    });
+    let (text, err) = tool(&t, &secret, "save_alert_rule", new).await;
+    assert!(!err, "{text}");
+    assert!(text.starts_with("Added the rule.\n\n- **Payments failing** (id `"), "{text}");
+    assert!(text.contains("log_match (`payment failed` at error and up, 5 lines in 30m)"), "{text}");
+    assert!(text.contains("spike (100 events of an issue in 10m)"), "{text}");
+    assert!(text.contains("for KILN, production · to Phone push (webhook), hello@sundial.dev · never fired"), "{text}");
+
+    let change = json!({ "rule": "payments failing", "enabled": false, "projects": ["all"], "environments": [] });
+    let (text, err) = tool(&t, &secret, "save_alert_rule", change).await;
+    assert!(!err, "{text}");
+    assert!(text.starts_with("Saved the rule.") && text.contains(", off): on log_match (`payment failed`"), "{text}");
+    assert!(text.contains("for every project, every environment"), "{text}");
+
+    let (text, err) = tool(&t, &secret, "save_alert_rule", json!({ "name": "x", "triggers": ["new_issue"] })).await;
+    assert!(err && text.starts_with("A new rule needs name, triggers and destinations."), "{text}");
+    let new = json!({ "name": "x", "triggers": ["new_issue"], "destinations": ["pager"] });
+    let (text, err) = tool(&t, &secret, "save_alert_rule", new).await;
+    assert!(err && text.starts_with("No destination pager. The destinations are: hello@sundial.dev, "), "{text}");
+    let (text, err) = tool(&t, &secret, "save_alert_rule", json!({ "rule": "nope", "enabled": false })).await;
+    assert!(err && text.starts_with("No rule nope. The rules are: "), "{text}");
+}
+
+#[tokio::test]
+async fn setting_up_is_the_owners_alone() {
+    let t = app().await;
+    let (secret, _) = token(&t, PRIYA, "claude").await;
+    let refused = |text: &str, err: bool| assert!(err && text.starts_with("Only the owner"), "{text}");
+
+    let (text, err) = tool(&t, &secret, "create_project", json!({ "name": "Mine", "runtimes": ["server"] })).await;
+    refused(&text, err);
+    let (text, err) = tool(&t, &secret, "update_project", json!({ "project": "kiln", "brief": "hi" })).await;
+    refused(&text, err);
+    let new = json!({ "project": "kiln", "name": "Mine", "url": "https://mine.example.com" });
+    let (text, err) = tool(&t, &secret, "save_monitor", new).await;
+    refused(&text, err);
+    let (text, err) = tool(&t, &secret, "save_monitor", json!({ "monitor": "Shop home", "paused": true })).await;
+    refused(&text, err);
+    let (text, err) = tool(&t, &secret, "get_alerts", json!({})).await;
+    refused(&text, err);
+    let new = json!({ "name": "x", "triggers": ["new_issue"], "destinations": ["d-email"] });
+    let (text, err) = tool(&t, &secret, "save_alert_rule", new).await;
+    refused(&text, err);
+    let projects: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM projects").fetch_one(t.db.reader()).await.unwrap();
+    let rules: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM alert_rules").fetch_one(t.db.reader()).await.unwrap();
+    let paused: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM monitors WHERE id = 'mon-kiln' AND paused = 1")
+        .fetch_one(t.db.reader())
+        .await
+        .unwrap();
+    let owner = t.sign_in(OWNER).await;
+    let all = t.get("/api/v1/projects", Some(&owner)).await;
+    assert_eq!(projects as usize, all.body["projects"].as_array().unwrap().len(), "nothing was created");
+    assert_eq!((rules, paused), (5, 0), "nothing was saved");
+
+    // Reads stay inside their projects.
+    let (text, err) = tool(&t, &secret, "get_project", json!({ "project": "kiln" })).await;
+    assert!(!err && text.starts_with("# Kiln & Clay") && text.contains("Ingest key: `"), "{text}");
+    for name in ["get_project", "get_overview", "list_releases", "list_monitors"] {
+        let (text, err) = tool(&t, &secret, name, json!({ "project": "p-moss" })).await;
+        assert!(err && text.starts_with("No project p-moss"), "{name}: {text}");
+    }
+    let (text, err) = tool(&t, &secret, "list_monitors", json!({})).await;
+    assert!(!err && text.contains("Shop home") && !text.contains("MOSS"), "{text}");
+    let (text, err) = tool(&t, &secret, "list_releases", json!({ "limit": 100 })).await;
+    assert!(!err && !text.contains("MOSS: "), "{text}");
+    let (text, err) = tool(&t, &secret, "get_overview", json!({})).await;
+    assert!(!err && !text.contains("MOSS"), "{text}");
+    let moss: String = sqlx::query_scalar("SELECT id FROM monitors WHERE project_id = 'p-moss' LIMIT 1")
+        .fetch_one(t.db.reader())
+        .await
+        .unwrap();
+    let (text, err) = tool(&t, &secret, "check_monitor", json!({ "monitor": moss })).await;
+    assert!(err && text.starts_with("No monitor"), "{text}");
+    let (text, err) = tool(&t, &secret, "check_monitor", json!({ "monitor": "Shop home" })).await;
+    assert!(
+        !err && text.starts_with("Checked Shop home now"),
+        "a collaborator can check theirs, as in the app: {text}"
+    );
 }
