@@ -9,6 +9,8 @@ release by itself (see `deploy/README.md`).
 
 ## Unreleased
 
+## 0.14.0 · 2026-12-08
+
 ### Upgrading
 
 - Tokens made by the owner can now change things beyond issues: add and edit projects,
