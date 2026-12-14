@@ -139,9 +139,9 @@ export const scenarios: Scenario[] = [
   { id: "team-resend-not-found", route: "/settings/team", description: "Resending an invite that was revoked in another tab.", failure: { op: "resendInvite", kind: "not_found" } },
 
   // ── Agents ────────────────────────────────────────────────────────────
-  { id: "agents-default", route: "/settings/agents", description: "Three tokens, one never used. New token shows the secret once with the Claude Code and Codex setup. Four reports from agents, one done, one with no details." },
+  { id: "agents-default", route: "/settings/agents", description: "Three tokens, one never used. New token shows the secret once with the Claude Code and Codex setup. Four reports from agents: two open, one shipped with a note, one deferred with no details." },
   { id: "agents-no-reports", route: "/settings/agents", description: "Tokens, but no agent has reported anything about bertha yet.", params: { reports: "none" } },
-  { id: "agents-reports-all-done", route: "/settings/agents", description: "Every report marked done: the list opens on All.", params: { reports: "done" } },
+  { id: "agents-reports-all-done", route: "/settings/agents", description: "Every report marked done, two without saying how: the list opens on All.", params: { reports: "done" } },
   { id: "agents-report-not-found", route: "/settings/agents", description: "Marking a report bertha no longer has, from a tab open since before a restore.", failure: { op: "setAgentReportDone", kind: "not_found" } },
   { id: "agents-report-denied", route: "/settings/agents", description: "Marking a report done after the owner role moved elsewhere.", failure: { op: "setAgentReportDone", kind: "permission_denied" } },
   { id: "agents-empty", route: "/settings/agents", description: "No tokens yet: agents can't reach bertha.", state: { status: "empty" } },

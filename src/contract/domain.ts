@@ -647,7 +647,14 @@ export type AgentReport = {
   at: IsoDate
   /** The owner marked it dealt with. */
   done: boolean
+  /** How it was dealt with; null while open, or when it was marked done without saying. */
+  outcome: AgentReportOutcome | null
+  /** Markdown: the release it shipped in, or why not. May be empty. */
+  note: string
 }
+
+/** Shipped: bertha does it now. Deferred: wanted, not yet. Rejected: it won't be done. */
+export type AgentReportOutcome = "shipped" | "deferred" | "rejected"
 
 export type AlertDestination = { id: string; kind: "email"; address: string } | { id: string; kind: "webhook"; label: string; url: string }
 

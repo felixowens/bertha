@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT r.id, r.kind, r.summary, r.details, r.tool, r.version, r.member_id, r.member_name,\n                      r.member_email, r.via, r.done_at, r.created_at,\n                      i.id AS \"issue_id?\", i.short_id AS \"short_id?\", i.project_id AS \"project_id?\"\n               FROM agent_reports r LEFT JOIN issues i ON i.id = r.issue_id\n               WHERE ? OR r.member_id = ?\n               ORDER BY r.created_at DESC, r.id DESC\n               LIMIT 500",
+  "query": "SELECT r.id, r.kind, r.summary, r.details, r.tool, r.version, r.member_id, r.member_name,\n                      r.member_email, r.via, r.done_at, r.outcome, r.note, r.created_at,\n                      i.id AS \"issue_id?\", i.short_id AS \"short_id?\", i.project_id AS \"project_id?\"\n               FROM agent_reports r LEFT JOIN issues i ON i.id = r.issue_id\n               WHERE ? OR r.member_id = ?\n               ORDER BY r.created_at DESC, r.id DESC\n               LIMIT 500",
   "describe": {
     "columns": [
       {
@@ -125,8 +125,30 @@
         }
       },
       {
-        "name": "created_at",
+        "name": "outcome",
         "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "agent_reports",
+            "name": "outcome"
+          }
+        }
+      },
+      {
+        "name": "note",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "agent_reports",
+            "name": "note"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 13,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -137,7 +159,7 @@
       },
       {
         "name": "issue_id?",
-        "ordinal": 12,
+        "ordinal": 14,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -148,7 +170,7 @@
       },
       {
         "name": "short_id?",
-        "ordinal": 13,
+        "ordinal": 15,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -159,7 +181,7 @@
       },
       {
         "name": "project_id?",
-        "ordinal": 14,
+        "ordinal": 16,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -184,11 +206,13 @@
       false,
       false,
       true,
+      true,
+      false,
       false,
       true,
       true,
       true
     ]
   },
-  "hash": "4ac7a2cc988629a4149a8a8d348baabf8412e7346ef433b9e18d4b6be48e3280"
+  "hash": "5d87f6acef2ac357a4bfd32b12ef0e0089aaca6c7229fe478397a05e121be649"
 }

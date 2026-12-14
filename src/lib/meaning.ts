@@ -1,4 +1,4 @@
-import type { AgentReport, FixWatch, Triage, Level, MonitorState, ProjectHealth, IssueStatus, AlertTrigger, Environment, LogLevel, Runtime } from "../contract/domain"
+import type { AgentReport, AgentReportOutcome, FixWatch, Triage, Level, MonitorState, ProjectHealth, IssueStatus, AlertTrigger, Environment, LogLevel, Runtime } from "../contract/domain"
 import type { Tone } from "@/components/ui/primitives"
 
 /**
@@ -90,6 +90,9 @@ export const triggerLabel: Record<AlertTrigger, string> = {
 
 /** An agent's report about bertha: open is grey, dealt with is green like a resolved issue. */
 export const reportTone = { open: "quiet", done: "ok" } as const satisfies Record<string, Tone>
+/** Only shipped is green: a deferred or rejected report is settled, not fixed. */
+export const reportOutcomeTone: Record<AgentReportOutcome, Tone> = { shipped: "ok", deferred: "quiet", rejected: "quiet" }
+export const reportOutcomeLabel: Record<AgentReportOutcome, string> = { shipped: "Shipped", deferred: "Deferred", rejected: "Rejected" }
 export const reportKindLabel: Record<AgentReport["kind"], string> = { problem: "Problem", request: "Request" }
 
 export const envShort: Record<Environment, string> = { production: "prod", staging: "staging", development: "dev" }

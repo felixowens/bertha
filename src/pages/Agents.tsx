@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react"
 import { cn } from "cn"
 import { Check, ChevronRight, CircleAlert, CircleDot, KeyRound, MessageSquarePlus, Plus, RotateCcw, Trash2 } from "lucide-react"
-import type { AccessToken, AgentReport } from "../contract/domain"
+import type { AccessToken, AgentReport, AgentReportOutcome } from "../contract/domain"
 import type { AgentsPage } from "../contract/pages"
 import { backend } from "@/data/backend"
 import { useLoadable, type Ready } from "@/data/useLoadable"
@@ -15,7 +15,7 @@ import { EmptyState, ErrorState, InlineError, Skeleton } from "@/components/ui/s
 import { CopyButton, KeyField, Snippet } from "@/components/projects/Setup"
 import { ago, date } from "@/lib/format"
 import { Markdown } from "@/lib/markdown"
-import { reportKindLabel, reportTone } from "@/lib/meaning"
+import { reportKindLabel, reportOutcomeLabel, reportOutcomeTone, reportTone } from "@/lib/meaning"
 import { Link } from "@/lib/router"
 import { useShell } from "@/components/shell/ShellContext"
 
@@ -188,20 +188,42 @@ function TokenRow({ t, onRevoked }: { t: AccessToken; onRevoked: () => void }) {
 
 type Show = "open" | "all"
 
+/** Matches the server's `NOTE_LIMIT` in `bertha-db`. */
+const NOTE_LIMIT = 10_000
+
+const outcomes = ["shipped", "deferred", "rejected"] as const satisfies AgentReportOutcome[]
+const notePlaceholder: Record<AgentReportOutcome, string> = {
+  shipped: "What changed, and the release it's in",
+  deferred: "Why not yet",
+  rejected: "Why not",
+}
+
 function ReportRow({ r, owner, onChanged }: { r: AgentReport; owner: boolean; onChanged: () => void }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const Icon = r.kind === "problem" ? CircleAlert : MessageSquarePlus
-  const toggle = async () => {
+  const [closing, setClosing] = useState(false)
+  const [outcome, setOutcome] = useState<AgentReportOutcome>("shipped")
+  const [note, setNote] = useState("")
+  const set = async (done: boolean) => {
     setBusy(true)
     setError(null)
-    const res = await backend.setAgentReportDone(r.id, !r.done)
+    const res = await backend.setAgentReportDone(r.id, done, done ? outcome : null, done ? note.trim() : "")
     setBusy(false)
-    if (res.ok) onChanged()
-    else setError(res.failure === "not_found" ? `${res.message} Refresh to see the current list.` : res.message)
+    if (res.ok) {
+      setClosing(false)
+      setNote("")
+      onChanged()
+    } else setError(res.failure === "not_found" ? `${res.message} Refresh to see the current list.` : res.message)
+  }
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    void set(true)
   }
   const detailsId = `report-${r.id}`
+  const closeId = `report-close-${r.id}`
+  const ended = r.outcome ? reportOutcomeLabel[r.outcome] : "Done"
   return (
     <li className="border-b border-hairline last:border-b-0">
       <div className="flex items-start gap-3 px-4 py-3.5 md:px-5">
@@ -220,6 +242,13 @@ function ReportRow({ r, owner, onChanged }: { r: AgentReport; owner: boolean; on
               className={cn("mt-0.5 size-4 shrink-0 text-faint transition-transform duration-200 ease-smooth group-hover:text-muted-foreground", open && "rotate-90")}
             />
           </button>
+          {r.done && (
+            // Beside the title there's no room on a phone, so it gets its own line.
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground md:hidden">
+              <Square tone={r.outcome ? reportOutcomeTone[r.outcome] : reportTone.done} />
+              {ended}
+            </span>
+          )}
           <div className="flex flex-wrap items-center gap-y-0.5 text-xs text-faint">
             {[
               <span key="kind">{reportKindLabel[r.kind]}</span>,
@@ -252,20 +281,65 @@ function ReportRow({ r, owner, onChanged }: { r: AgentReport; owner: boolean; on
           </div>
         </div>
         {r.done && (
-          <span className="mt-0.5 flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-            <Square tone={reportTone.done} />
-            Done
+          <span className="mt-0.5 flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground max-md:hidden">
+            <Square tone={r.outcome ? reportOutcomeTone[r.outcome] : reportTone.done} />
+            {ended}
           </span>
         )}
-        {owner && (
-          <Button size="sm" variant="ghost" className="-my-1 shrink-0 text-muted-foreground" disabled={busy} onClick={() => void toggle()}>
-            {r.done ? <RotateCcw /> : <Check />}
-            <span className="max-md:sr-only">{r.done ? "Reopen" : "Mark done"}</span>
+        {owner && r.done && (
+          <Button size="sm" variant="ghost" className="-my-1 shrink-0 text-muted-foreground" disabled={busy} onClick={() => void set(false)}>
+            <RotateCcw />
+            <span className="max-md:sr-only">Reopen</span>
+          </Button>
+        )}
+        {owner && !r.done && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className={cn("-my-1 shrink-0 text-muted-foreground", closing && "bg-raised text-foreground")}
+            aria-expanded={closing}
+            aria-controls={closeId}
+            onClick={() => (setError(null), setClosing(!closing))}
+          >
+            <Check />
+            <span className="max-md:sr-only">Mark done</span>
           </Button>
         )}
       </div>
+      {owner && !r.done && (
+        <Collapse open={closing}>
+          <form id={closeId} onSubmit={submit} className="mx-4 mb-3.5 flex flex-col gap-3 rounded-md border border-hairline bg-sidebar/60 p-3 md:mr-5 md:ml-12">
+            <div className="flex flex-wrap items-center gap-2">
+              <Segmented label="Outcome" value={outcome} onChange={setOutcome} options={outcomes.map((o) => ({ value: o, label: reportOutcomeLabel[o] }))} />
+              <Input
+                className="h-8 min-w-48 flex-1"
+                aria-label="Note"
+                maxLength={NOTE_LIMIT}
+                placeholder={notePlaceholder[outcome]}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <span className="mr-auto text-xs text-muted-foreground">The agent that sent it can read the outcome and the note.</span>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setClosing(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" disabled={busy}>
+                {busy ? "Saving…" : "Mark done"}
+              </Button>
+            </div>
+          </form>
+        </Collapse>
+      )}
       <Collapse open={open}>
         <div id={detailsId} className="flex flex-col gap-2 px-4 pb-4 pl-11 text-sm text-muted-foreground md:px-5 md:pl-12">
+          {r.done && r.note && (
+            <div className="flex flex-col gap-1 rounded-md border border-hairline bg-sidebar/60 px-3 py-2">
+              <span className="text-xs text-faint">{ended}</span>
+              <Markdown source={r.note} repoUrl={null} />
+            </div>
+          )}
           {r.details ? <Markdown source={r.details} repoUrl={null} /> : <p className="text-faint">No additional details.</p>}
           <Mono className="text-xs text-faint">bertha {r.version} · {date(r.at)}</Mono>
         </div>
@@ -290,7 +364,7 @@ function Reports({ reports, owner, onChanged }: { reports: AgentReport[]; owner:
         <div className="flex flex-col gap-0.5">
           <h2 className="text-sm font-medium text-foreground">Reports from agents</h2>
           <span className="text-xs text-faint">
-            {owner ? "When bertha gets in an agent's way, it tells you here." : "What your agents told the owner about bertha. The owner marks them done."}
+            {owner ? "When bertha gets in an agent's way, it tells you here." : "What your agents told the owner about bertha. The owner marks them done and says how."}
           </span>
         </div>
         {reports.length > 0 && (

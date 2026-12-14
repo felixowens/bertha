@@ -1171,6 +1171,38 @@ impl AgentReportKind {
     }
 }
 
+/// How the owner dealt with a report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "src/api/generated/api.ts")]
+pub enum AgentReportOutcome {
+    /// bertha does it now.
+    Shipped,
+    /// Wanted, not yet.
+    Deferred,
+    /// It won't be done.
+    Rejected,
+}
+
+impl AgentReportOutcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AgentReportOutcome::Shipped => "shipped",
+            AgentReportOutcome::Deferred => "deferred",
+            AgentReportOutcome::Rejected => "rejected",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "shipped" => Some(AgentReportOutcome::Shipped),
+            "deferred" => Some(AgentReportOutcome::Deferred),
+            "rejected" => Some(AgentReportOutcome::Rejected),
+            _ => None,
+        }
+    }
+}
+
 /// The issue an agent was working on when it reported.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -1199,6 +1231,10 @@ pub struct AgentReport {
     pub via: String,
     pub at: IsoDate,
     pub done: bool,
+    /// `None` while open, or when it was marked done without saying how.
+    pub outcome: Option<AgentReportOutcome>,
+    /// The release it shipped in, or why not. May be empty.
+    pub note: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

@@ -34,13 +34,26 @@ version: string, by: Person,
 /**
  * The access token's name.
  */
-via: string, at: IsoDate, done: boolean, };
+via: string, at: IsoDate, done: boolean, 
+/**
+ * `None` while open, or when it was marked done without saying how.
+ */
+outcome: AgentReportOutcome | null, 
+/**
+ * The release it shipped in, or why not. May be empty.
+ */
+note: string, };
 
-export type AgentReportDoneInput = { done: boolean, };
+export type AgentReportDoneInput = { done: boolean, outcome: AgentReportOutcome | null, note: string, };
 
 export type AgentReportId = string;
 
 export type AgentReportKind = "problem" | "request";
+
+/**
+ * How the owner dealt with a report.
+ */
+export type AgentReportOutcome = "shipped" | "deferred" | "rejected";
 
 export type AgentsData = { 
 /**

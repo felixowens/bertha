@@ -535,3 +535,25 @@ were made when the contract lived in `packet/`, a copy of the design packet.)
 - **Importance:** medium.
 - **Status:** applied (approved 2026-10-25). Clicking a line's environment sets the
   filter rather than adding a search term, and "Alert on this search" carries it.
+
+## 29. How an agent's report was dealt with
+
+- **What:** `domain.ts` gains `AgentReportOutcome = "shipped" | "deferred" | "rejected"`,
+  and `AgentReport` gains `outcome: AgentReportOutcome | null` (null while open, and on
+  reports marked done before this) and `note: string` (markdown, may be empty: the release
+  it shipped in, or why not). `actions.ts` `setAgentReportDone(reportId, done)` becomes
+  `setAgentReportDone(reportId, done, outcome, note)`; reopening clears both. The MCP
+  gains `list_reports` (open, done or all; every report for the owner's token, a
+  collaborator's own otherwise) and `update_report` (owner only: shipped, deferred,
+  rejected or reopen, with a note).
+- **Why:** agents file reports but nothing reads them back, so they sit in Settings until
+  the owner copies them into a session. And "done" doesn't say whether the thing shipped
+  or was turned down, so the agent that asked can't tell either.
+- **Screen:** on `/settings/agents`, "Mark done" opens a row with the outcome and an
+  optional note. A done report shows its outcome in place of "Done" (shipped green, the
+  rest grey) and the note with its details.
+- **Server:** a migration adds `agent_reports.outcome` and `note`.
+- **Importance:** medium.
+- **Status:** applied (approved 2026-12-14). Fixtures: `ar-merge-timeout` shipped with a
+  note, `ar-sourcemaps` deferred; scenario `agents-reports-all-done` leaves the rest done
+  with no outcome.

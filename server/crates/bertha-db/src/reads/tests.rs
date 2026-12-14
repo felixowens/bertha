@@ -557,7 +557,7 @@ async fn access_tokens_act_as_their_member_and_stop_when_revoked() {
 #[tokio::test]
 async fn agent_reports_are_the_owners_to_read_and_close() {
     use bertha_core::api::{Outcome, SetAgentReportDoneFailure};
-    use bertha_core::domain::AgentReportKind;
+    use bertha_core::domain::{AgentReportKind, AgentReportOutcome};
 
     use crate::reports::{NewReport, REPORTS_PER_HOUR};
 
@@ -608,11 +608,29 @@ async fn agent_reports_are_the_owners_to_read_and_close() {
     assert!(all.iter().find(|r| r.id == sent.id).unwrap().issue.is_some(), "the owner still sees it");
 
     // Only the owner closes one.
-    let out = db.set_agent_report_done(&priya, &sent.id.0, true).await.unwrap();
+    let shipped = Some(AgentReportOutcome::Shipped);
+    let out = db.set_agent_report_done(&priya, &sent.id.0, true, shipped, "").await.unwrap();
     assert!(matches!(out, Outcome::Failed(SetAgentReportDoneFailure::PermissionDenied, _)));
-    assert!(matches!(db.set_agent_report_done(&owner, &sent.id.0, true).await.unwrap(), Outcome::Ok(())));
-    assert!(db.agent_reports(&priya).await.unwrap()[0].done);
-    let out = db.set_agent_report_done(&owner, "ar_nope", true).await.unwrap();
+    let out = db.set_agent_report_done(&owner, &sent.id.0, true, shipped, "  In 9.9.10.  ").await.unwrap();
+    assert!(matches!(out, Outcome::Ok(())));
+    // Priya reads how her own report ended.
+    let hers = &db.agent_reports(&priya).await.unwrap()[0];
+    assert!(hers.done);
+    assert_eq!((hers.outcome, hers.note.as_str()), (shipped, "In 9.9.10."));
+    // Saying it again replaces the outcome; reopening forgets it, whatever was sent.
+    let rejected = Some(AgentReportOutcome::Rejected);
+    db.set_agent_report_done(&owner, &sent.id.0, true, rejected, "Out of scope.").await.unwrap();
+    assert_eq!(db.agent_reports(&priya).await.unwrap()[0].outcome, rejected);
+    db.set_agent_report_done(&owner, &sent.id.0, false, rejected, "Out of scope.").await.unwrap();
+    let hers = &db.agent_reports(&priya).await.unwrap()[0];
+    assert_eq!((hers.done, hers.outcome, hers.note.as_str()), (false, None, ""));
+    // Done without saying how still works, as it did before outcomes.
+    db.set_agent_report_done(&owner, &sent.id.0, true, None, "").await.unwrap();
+    let hers = &db.agent_reports(&priya).await.unwrap()[0];
+    assert_eq!((hers.done, hers.outcome), (true, None));
+    let long = "x".repeat(10_001);
+    assert!(matches!(db.set_agent_report_done(&owner, &sent.id.0, true, None, &long).await, Err(Error::Invalid(_))));
+    let out = db.set_agent_report_done(&owner, "ar_nope", true, None, "").await.unwrap();
     assert!(matches!(out, Outcome::Failed(SetAgentReportDoneFailure::NotFound, _)));
 
     // A loop can't bury the list.

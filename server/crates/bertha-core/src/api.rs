@@ -418,6 +418,8 @@ pub struct CreateAccessTokenInput {
 #[ts(export, export_to = "src/api/generated/api.ts")]
 pub struct AgentReportDoneInput {
     pub done: bool,
+    pub outcome: Option<AgentReportOutcome>,
+    pub note: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

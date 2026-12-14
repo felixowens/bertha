@@ -156,6 +156,8 @@ same<G.Member, Value<"resendInvite">>(true)
 same<G.CreatedToken, Value<"createAccessToken">>(true)
 same<G.CreateAccessTokenInput["name"], Parameters<A.Backend["createAccessToken"]>[0]>(true)
 same<G.AgentReportDoneInput["done"], Parameters<A.Backend["setAgentReportDone"]>[1]>(true)
+same<G.AgentReportDoneInput["outcome"], Parameters<A.Backend["setAgentReportDone"]>[2]>(true)
+same<G.AgentReportDoneInput["note"], Parameters<A.Backend["setAgentReportDone"]>[3]>(true)
 same<null, Value<"setAgentReportDone">>(true)
 
 // ── Routes: every request's reply is what the contract says it returns ──

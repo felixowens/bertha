@@ -398,5 +398,5 @@ async fn report_done(
     Path(id): Path<String>,
     JsonBody(input): JsonBody<AgentReportDoneInput>,
 ) -> Reply<(), SetAgentReportDoneFailure> {
-    Ok(Json(s.db.set_agent_report_done(&v, &id, input.done).await?))
+    Ok(Json(s.db.set_agent_report_done(&v, &id, input.done, input.outcome, &input.note).await?))
 }

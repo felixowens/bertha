@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE agent_reports\n             SET done_at = CASE WHEN ?1 IS NULL THEN NULL ELSE COALESCE(done_at, ?1) END, outcome = ?2, note = ?3\n             WHERE id = ?4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "01ce8c64501661b47b8576d6f9a191fe4acd219479e260b4603629c46a7d266a"
+}

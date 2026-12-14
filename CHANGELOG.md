@@ -9,6 +9,20 @@ release by itself (see `deploy/README.md`).
 
 ## Unreleased
 
+### bertha
+
+- Marking an agent's report done now says how it ended: shipped, deferred or rejected,
+  with an optional note. Settings → Agents shows the outcome on the report. Reports marked
+  done before this still read "Done".
+
+### Agents
+
+- `list_reports` reads back what agents reported and asked for about bertha, in full. The
+  owner's token reads every report; a collaborator's reads their own agents'.
+- `update_report` records how a report ended (shipped, deferred or rejected, with a note
+  saying the release or the reason) and marks it done, or reopens it. Only the owner's
+  token can. The agent that sent a report reads its outcome with `list_reports`.
+
 ## 0.14.0 · 2026-12-08
 
 ### Upgrading

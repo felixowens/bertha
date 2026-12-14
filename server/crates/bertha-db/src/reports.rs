@@ -1,7 +1,7 @@
 //! What agents report about bertha itself, for the owner to read in Settings → Agents.
 
 use bertha_core::api::{Outcome, SetAgentReportDoneFailure};
-use bertha_core::domain::{AgentReport, AgentReportKind, Person, ReportIssue};
+use bertha_core::domain::{AgentReport, AgentReportKind, AgentReportOutcome, Person, ReportIssue};
 use bertha_core::ids::{AgentReportId, IssueId, MemberId, ProjectId};
 use bertha_core::random;
 use bertha_core::time::{HOUR, IsoDate};
@@ -108,6 +108,8 @@ impl Db {
             via: via.to_owned(),
             at: IsoDate::from_millis(now),
             done: false,
+            outcome: None,
+            note: String::new(),
         })
     }
 
@@ -118,7 +120,7 @@ impl Db {
         let member = viewer.id().0.as_str();
         let rows = sqlx::query!(
             r#"SELECT r.id, r.kind, r.summary, r.details, r.tool, r.version, r.member_id, r.member_name,
-                      r.member_email, r.via, r.done_at, r.created_at,
+                      r.member_email, r.via, r.done_at, r.outcome, r.note, r.created_at,
                       i.id AS "issue_id?", i.short_id AS "short_id?", i.project_id AS "project_id?"
                FROM agent_reports r LEFT JOIN issues i ON i.id = r.issue_id
                WHERE ? OR r.member_id = ?
@@ -142,6 +144,13 @@ impl Db {
                     }
                     _ => None,
                 };
+                let outcome = match r.outcome.as_deref() {
+                    None => None,
+                    Some(o) => Some(
+                        AgentReportOutcome::parse(o)
+                            .ok_or_else(|| Error::Corrupt(format!("agent report outcome {o}")))?,
+                    ),
+                };
                 Ok(AgentReport {
                     id: AgentReportId(r.id),
                     kind,
@@ -154,25 +163,39 @@ impl Db {
                     via: r.via,
                     at: IsoDate::from_millis(r.created_at),
                     done: r.done_at.is_some(),
+                    outcome,
+                    note: r.note,
                 })
             })
             .collect()
     }
 
-    /// Owner only: marks a report dealt with, or open again.
+    /// Owner only: marks a report dealt with, saying how, or open again. Reopening
+    /// forgets the outcome and the note; marking a done report again replaces them.
     pub async fn set_agent_report_done(
         &self,
         viewer: &Viewer,
         report_id: &str,
         done: bool,
+        outcome: Option<AgentReportOutcome>,
+        note: &str,
     ) -> Result<Outcome<(), SetAgentReportDoneFailure>> {
         if !viewer.is_owner() {
             return Ok(Outcome::fail(SetAgentReportDoneFailure::PermissionDenied));
         }
+        let note = if done { note.trim() } else { "" };
+        if note.chars().count() > NOTE_LIMIT {
+            return Err(Error::Invalid(format!("Keep the note to {NOTE_LIMIT} characters. Nothing was changed.")));
+        }
+        let outcome = outcome.filter(|_| done).map(AgentReportOutcome::as_str);
         let at = done.then(|| self.now());
         let changed = sqlx::query!(
-            "UPDATE agent_reports SET done_at = CASE WHEN ?1 IS NULL THEN NULL ELSE COALESCE(done_at, ?1) END WHERE id = ?2",
+            "UPDATE agent_reports
+             SET done_at = CASE WHEN ?1 IS NULL THEN NULL ELSE COALESCE(done_at, ?1) END, outcome = ?2, note = ?3
+             WHERE id = ?4",
             at,
+            outcome,
+            note,
             report_id
         )
         .execute(&self.write)

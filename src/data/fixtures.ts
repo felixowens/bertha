@@ -131,6 +131,7 @@ export function createFixtureBackend(scenario: ActiveScenario): Backend {
   // The owner reads every agent's reports; a collaborator only their own.
   const reports: AgentReport[] =
     scenario.params.reports === "none" ? [] : clone(agentReports).filter((r) => viewerKind === "owner" || r.by.id === viewer.id)
+  // Marked done before outcomes existed, or without saying how.
   if (scenario.params.reports === "done") for (const r of reports) r.done = true
   const now = NOW.getTime()
   // The calm scenario: every monitor that's running is up, and its recent checks agree.
@@ -1302,12 +1303,14 @@ export function createFixtureBackend(scenario: ActiveScenario): Backend {
         return { ok: true, value: null }
       }),
 
-    setAgentReportDone: (reportId, done) =>
+    setAgentReportDone: (reportId, done, outcome, note) =>
       mutate("setAgentReportDone", ["not_found", "permission_denied"] as const, () => {
         if (viewerKind !== "owner") return { ...fail("permission_denied"), message: OP_MESSAGES["setAgentReportDone.permission_denied"]! }
         const r = reports.find((x) => x.id === reportId)
         if (!r) return { ...fail("not_found"), message: OP_MESSAGES["setAgentReportDone.not_found"]! }
         r.done = done
+        r.outcome = done ? outcome : null
+        r.note = done ? note.trim() : ""
         return { ok: true, value: null }
       }),
 

@@ -6,6 +6,7 @@
 // the fixtures. The contract is a proposal and may change with the design.
 import type {
   AccessToken,
+  AgentReportOutcome,
   AlertDestination,
   AlertRule,
   Environment,
@@ -202,8 +203,16 @@ export interface Backend {
   createAccessToken(name: string): Promise<Result<{ token: AccessToken; secret: string }, "invalid_name">>
   /** The token stops working at once. */
   revokeAccessToken(tokenId: string): Promise<Result<null, "not_found">>
-  /** Owner only: marks an agent's report dealt with, or open again. */
-  setAgentReportDone(reportId: string, done: boolean): Promise<Result<null, "not_found" | "permission_denied">>
+  /**
+   * Owner only: marks an agent's report dealt with, saying how, or open again. Reopening
+   * clears the outcome and the note.
+   */
+  setAgentReportDone(
+    reportId: string,
+    done: boolean,
+    outcome: AgentReportOutcome | null,
+    note: string,
+  ): Promise<Result<null, "not_found" | "permission_denied">>
 
   // ── Session ────────────────────────────────────────────────────────────
   // OPEN: sign-in by emailed link only (no passwords, no third-party sign-in).

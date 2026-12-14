@@ -4,9 +4,9 @@
 
 use bertha_core::api::{IssueChange, Outcome, TriageInput};
 use bertha_core::domain::{
-    AgentReportKind, AssigneeFilter, Environment, EnvironmentFilter, IssueFilter, IssueSort, IssueStatus, IssueSummary,
-    Level, LogFilter, LogLevel, LogRange, Monitor, Project, Snooze, StatusFilter, TimeRange, TriageFilter,
-    TriageOutcome,
+    AgentReportKind, AgentReportOutcome, AssigneeFilter, Environment, EnvironmentFilter, IssueFilter, IssueSort,
+    IssueStatus, IssueSummary, Level, LogFilter, LogLevel, LogRange, Monitor, Project, Snooze, StatusFilter, TimeRange,
+    TriageFilter, TriageOutcome,
 };
 use bertha_core::fixes::{github_repo, parse_pr};
 use bertha_core::ids::{EventId, IssueId, MemberId};
@@ -306,6 +306,33 @@ fn reports() -> Vec<Value> {
             },
             "annotations": writes("Request a feature in bertha", false),
         }),
+        json!({
+            "name": "list_reports",
+            "description": "What agents reported and asked for about bertha itself, in full, newest first, with how each ended. The owner's token reads every report; anyone else's reads their own agents'. Use it in bertha's own checkout to work through them, or to see what became of a report you sent.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "show": { "type": "string", "enum": ["open", "done", "all"], "description": "Default open: the ones nobody has dealt with." },
+                    "kind": { "type": "string", "enum": ["problem", "request"], "description": "Only problems, or only requests." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": LIST_MAX, "description": "Default 25." },
+                },
+            },
+            "annotations": read_only("List reports about bertha"),
+        }),
+        json!({
+            "name": "update_report",
+            "description": "Owner only. Records how a report about bertha was dealt with, and marks it done: shipped (bertha does it now), deferred (wanted, not yet) or rejected (it won't be done). reopen puts it back in the open list. The agent that sent it reads the outcome with list_reports.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "report": { "type": "string", "description": "The report's id from list_reports, like ar_…" },
+                    "outcome": { "type": "string", "enum": ["shipped", "deferred", "rejected", "reopen"] },
+                    "note": { "type": "string", "description": "For shipped, what changed and the release it's in. For deferred or rejected, why. Not needed to reopen. Markdown is fine." },
+                },
+                "required": ["report", "outcome"],
+            },
+            "annotations": writes("Update a report about bertha", true),
+        }),
     ]
 }
 
@@ -329,6 +356,8 @@ pub async fn call(s: &AppState, v: &Viewer, name: &str, args: &Value) -> Option<
         "merge_issues" => merge_issues(s, v, parse(args)).await,
         "report_problem" => report(s, v, AgentReportKind::Problem, parse(args)).await,
         "request_feature" => report(s, v, AgentReportKind::Request, parse(args)).await,
+        "list_reports" => list_reports(s, v, parse(args)).await,
+        "update_report" => update_report(s, v, parse(args)).await,
         _ => return manage::call(s, v, name, args).await,
     };
     Some(reply)
@@ -748,6 +777,87 @@ async fn report(s: &AppState, v: &Viewer, kind: AgentReportKind, args: Result<Re
         "Sent {what} to bertha's owner{on}. They read it under Settings → Agents: {}/settings/agents\n\nCarry on with the task; nothing else is needed from you.",
         s.config.public_url
     ))
+}
+
+#[derive(Deserialize)]
+struct ListReportsArgs {
+    show: Option<String>,
+    kind: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn list_reports(s: &AppState, v: &Viewer, args: Result<ListReportsArgs, String>) -> Reply {
+    let a = args?;
+    let done = match a.show.as_deref().map(str::trim).unwrap_or("open") {
+        "open" => Some(false),
+        "done" => Some(true),
+        "all" => None,
+        other => return Err(format!("{other} isn't a value for show. Use open, done or all.")),
+    };
+    let kind = match a.kind.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some("problem") => Some(AgentReportKind::Problem),
+        Some("request") => Some(AgentReportKind::Request),
+        Some(other) => return Err(format!("{other} isn't a kind of report. Use problem or request.")),
+    };
+    let all = s.db.agent_reports(v).await.map_err(db_error)?;
+    let matched: Vec<_> =
+        all.iter().filter(|r| done.is_none_or(|d| r.done == d) && kind.is_none_or(|k| r.kind == k)).collect();
+    let limit = a.limit.unwrap_or(LIST_DEFAULT).clamp(1, LIST_MAX);
+    let what = match (done, kind) {
+        (Some(false), None) => "open ",
+        (Some(true), None) => "done ",
+        (None, None) => "",
+        (Some(false), Some(AgentReportKind::Problem)) => "open problem ",
+        (Some(true), Some(AgentReportKind::Problem)) => "done problem ",
+        (None, Some(AgentReportKind::Problem)) => "problem ",
+        (Some(false), Some(AgentReportKind::Request)) => "open request ",
+        (Some(true), Some(AgentReportKind::Request)) => "done request ",
+        (None, Some(AgentReportKind::Request)) => "request ",
+    };
+    let shown = &matched[..matched.len().min(limit)];
+    Ok(render::reports(shown, matched.len(), what, &s.config.public_url))
+}
+
+#[derive(Deserialize)]
+struct UpdateReportArgs {
+    report: String,
+    outcome: String,
+    #[serde(default)]
+    note: String,
+}
+
+async fn update_report(s: &AppState, v: &Viewer, args: Result<UpdateReportArgs, String>) -> Reply {
+    let a = args?;
+    let id = a.report.trim();
+    let outcome = match a.outcome.trim() {
+        "reopen" => None,
+        other => Some(
+            AgentReportOutcome::parse(other)
+                .ok_or_else(|| format!("{other} isn't an outcome. Use shipped, deferred, rejected or reopen."))?,
+        ),
+    };
+    if outcome.is_some() && a.note.trim().is_empty() {
+        return Err(
+            "Say in note what shipped and in which release, or why it was deferred or rejected. Nothing was changed."
+                .to_owned(),
+        );
+    }
+    match s.db.set_agent_report_done(v, id, outcome.is_some(), outcome, &a.note).await.map_err(db_error)? {
+        Outcome::Ok(()) => {
+            let all = s.db.agent_reports(v).await.map_err(db_error)?;
+            let summary = all.iter().find(|r| r.id.0 == id).map(|r| r.summary.as_str()).unwrap_or(id);
+            let where_ = format!("{}/settings/agents", s.config.public_url);
+            Ok(match outcome {
+                Some(o) => format!(
+                    "Marked \"{summary}\" done: {}. Whoever sent it reads that with list_reports, and under Settings → Agents: {where_}",
+                    render::report_outcome(o).to_lowercase()
+                ),
+                None => format!("Reopened \"{summary}\". It's back in the open list: {where_}"),
+            })
+        }
+        Outcome::Failed(_, message) => Err(message),
+    }
 }
 
 #[derive(Deserialize)]

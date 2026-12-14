@@ -129,7 +129,8 @@ one, and `update_triage` records what was found, tried and fixed, and how it end
 show in the issue's Triage section. `get_issue` includes the project's brief, the few
 lines the owner writes in project settings about the stack and known noise. `report_problem` and
 `request_feature` let an agent tell the owner when bertha itself got in its way; reports
-show under Settings → Agents. An owner's token also sets things up: `create_project`
+show under Settings → Agents. `list_reports` reads them back, and with the owner's token
+`update_report` records how each ended: shipped, deferred or rejected, with a note. An owner's token also sets things up: `create_project`
 answers with the ingest key and the SDK snippets, `get_project` says whether the app has
 connected, `update_project` writes the brief and other settings, `save_monitor` and
 `check_monitor` watch a site, and `get_alerts` and `save_alert_rule` cover alerting.

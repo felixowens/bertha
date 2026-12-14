@@ -285,8 +285,14 @@ test("an agent triages an issue over MCP with a token made in Settings → Agent
   await expect(page.getByText("via claude on e2e")).toBeVisible()
   await report.click()
   await expect(page.getByText("Had to guess which feed.")).toBeVisible()
-  await page.getByRole("button", { name: "Mark done" }).click()
+  // Marking it done says how it ended; the agent that sent it reads that back.
+  await page.getByRole("button", { name: "Mark done", expanded: false }).click()
+  const how = page.locator("form").filter({ has: page.getByRole("radiogroup", { name: "Outcome" }) })
+  await how.getByRole("radio", { name: "Deferred" }).click()
+  await how.getByRole("textbox", { name: "Note" }).fill("After the feeds rework.")
+  await how.getByRole("button", { name: "Mark done" }).click()
   await expect(page.getByText("Nothing open")).toBeVisible()
+  expect(await call("list_reports", { show: "done" })).toContain("- Status: Deferred. After the feeds rework.")
 
 
   await page.getByRole("button", { name: "Revoke claude on e2e" }).click()

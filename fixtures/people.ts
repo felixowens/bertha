@@ -88,6 +88,8 @@ export const agentReports: AgentReport[] = [
     via: "claude on laptop",
     at: "2026-10-13T08:40:00Z",
     done: false,
+    outcome: null,
+    note: "",
   },
   {
     id: "ar-release-filter",
@@ -101,6 +103,8 @@ export const agentReports: AgentReport[] = [
     via: "codex on studio mac",
     at: "2026-10-12T16:05:00Z",
     done: false,
+    outcome: null,
+    note: "",
   },
   {
     id: "ar-merge-timeout",
@@ -114,6 +118,8 @@ export const agentReports: AgentReport[] = [
     via: "nightly triage in ci",
     at: "2026-10-09T02:14:00Z",
     done: true,
+    outcome: "shipped",
+    note: "The merge now answers once it has finished, however long it takes. In 0.5.5.",
   },
   {
     id: "ar-sourcemaps",
@@ -126,6 +132,8 @@ export const agentReports: AgentReport[] = [
     by: priya,
     via: "codex on studio mac",
     at: "2026-10-06T11:30:00Z",
-    done: false,
+    done: true,
+    outcome: "deferred",
+    note: "Wanted. It waits on the source map rework.",
   },
 ]

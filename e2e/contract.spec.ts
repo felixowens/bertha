@@ -302,7 +302,7 @@ test("team and agents", async () => {
   await ask("getAgents")
   await ok("revokeAccessToken", token.token.id)
   await fails("revokeAccessToken", "not_found", "tok-missing")
-  await fails("setAgentReportDone", "not_found", "rep-missing", true)
+  await fails("setAgentReportDone", "not_found", "rep-missing", true, null, "")
 
   await fails("signIn", "unknown_email", "nobody@e2e.test")
   // All three tokens belong to one pending member, so expired has to come before they join.
@@ -320,7 +320,7 @@ test("what a collaborator is told", async () => {
   await fails("deleteProject", "permission_denied", "p-kiln", "Kiln & Clay")
   await fails("deleteMonitor", "permission_denied", "mon-kiln")
   await fails("updateProject", "permission_denied", "p-kiln", { name: "Kiln", client: null, url: null, repoUrl: null, runtimes: ["server"], environments: ["production"], brief: null })
-  await fails("setAgentReportDone", "permission_denied", "rep-missing", true)
+  await fails("setAgentReportDone", "permission_denied", "rep-missing", true, null, "")
   await signInAs(OWNER)
 })
 

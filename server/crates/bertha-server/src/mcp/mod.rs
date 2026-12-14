@@ -68,6 +68,10 @@ When bertha itself gets in your way (a tool fails, answers wrongly, or leaves ou
 report_problem tells its owner; request_feature asks for something it doesn't do yet. Send one when it happens, \
 with the issue you were on, then carry on. Errors in the apps are issues, not reports.
 
+list_reports reads those reports back, with how each ended. When working on bertha itself, start from it: fix or \
+decide each one with the owner, then update_report with the outcome (shipped, deferred or rejected) and a note \
+saying the release it's in, or why not. Only the owner's token can.
+
 Don't resolve an issue that wasn't fixed. Noise that can't be fixed is ignore; something to look at later is snooze. \
 Everything you write shows on the issue as yours, through the token's name.
 

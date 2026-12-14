@@ -118,7 +118,9 @@ async fn initialize_and_list_the_tools() {
             "get_alerts",
             "save_alert_rule",
             "report_problem",
-            "request_feature"
+            "request_feature",
+            "list_reports",
+            "update_report"
         ]
     );
     for tool in r.body["result"]["tools"].as_array().unwrap() {
@@ -564,16 +566,73 @@ async fn agents_report_problems_and_requests_to_the_owner() {
     // Only the owner marks one done.
     let id = problem["id"].as_str().unwrap();
     let path = format!("/api/v1/agents/reports/{id}/done");
-    let r = t.post(&path, Some(&priya), json!({ "done": true })).await;
+    let r = t.post(&path, Some(&priya), json!({ "done": true, "outcome": "rejected", "note": "" })).await;
     assert_eq!(r.body["failure"], "permission_denied", "{:?}", r.body);
-    let r = t.post(&path, Some(&owner), json!({ "done": true })).await;
+    let r = t.post(&path, Some(&owner), json!({ "done": true, "outcome": null, "note": "" })).await;
     assert_eq!(r.body["ok"], true, "{:?}", r.body);
     let r = t.get("/api/v1/agents", Some(&priya)).await;
     assert_eq!(r.body["reports"][0]["done"], true);
-    let r = t.post(&path, Some(&owner), json!({ "done": false })).await;
+    let r = t.post(&path, Some(&owner), json!({ "done": false, "outcome": null, "note": "" })).await;
     assert_eq!(r.body["ok"], true);
-    let r = t.post("/api/v1/agents/reports/ar_nope/done", Some(&owner), json!({ "done": true })).await;
+    let r = t
+        .post("/api/v1/agents/reports/ar_nope/done", Some(&owner), json!({ "done": true, "outcome": null, "note": "" }))
+        .await;
     assert_eq!(r.body["failure"], "not_found");
+
+    // An agent reads them back: the owner's every report, Priya's only her own.
+    let (text, err) = tool(&t, &owners_agent, "list_reports", json!({})).await;
+    assert!(!err && text.starts_with("## 2 open reports about bertha, newest first"), "{text}");
+    for said in [
+        "### Problem: get_issue doesn't say which page it was on",
+        &format!("- Report: `{id}`"),
+        "- From: Priya",
+        " via codex on studio mac, ",
+        "- Tool: `get_issue`",
+        &format!("- Issue: {short} ("),
+        "- Status: Open",
+        "> Had to guess from the breadcrumbs.",
+        "### Request: list_events by release",
+        "No details were sent.",
+    ] {
+        assert!(text.contains(said), "missing {said:?}:\n{text}");
+    }
+    let (text, err) = tool(&t, &secret, "list_reports", json!({ "show": "all" })).await;
+    assert!(!err && text.starts_with("## 1 report about bertha"), "{text}");
+    assert!(!text.contains("list_events by release"), "{text}");
+    let (text, err) = tool(&t, &owners_agent, "list_reports", json!({ "kind": "request", "limit": 1 })).await;
+    assert!(!err && text.starts_with("## 1 open request report about bertha"), "{text}");
+    let (text, err) = tool(&t, &owners_agent, "list_reports", json!({ "show": "done" })).await;
+    assert!(!err && text.starts_with("No done reports about bertha."), "{text}");
+    let (text, err) = tool(&t, &owners_agent, "list_reports", json!({ "show": "closed" })).await;
+    assert!(err && text.contains("Use open, done or all"), "{text}");
+
+    // Only the owner's agent says how one ended, and it has to say why.
+    let done = json!({ "report": id, "outcome": "shipped", "note": "list_issues shows the page. In 9.9.10." });
+    let (text, err) = tool(&t, &secret, "update_report", done.clone()).await;
+    assert!(err && text.starts_with("Only the owner can mark reports done."), "{text}");
+    let (text, err) = tool(&t, &owners_agent, "update_report", json!({ "report": id, "outcome": "deferred" })).await;
+    assert!(err && text.contains("Nothing was changed"), "{text}");
+    let (text, err) =
+        tool(&t, &owners_agent, "update_report", json!({ "report": id, "outcome": "fixed", "note": "x" })).await;
+    assert!(err && text.starts_with("fixed isn't an outcome."), "{text}");
+    let (text, err) =
+        tool(&t, &owners_agent, "update_report", json!({ "report": "ar_nope", "outcome": "reopen" })).await;
+    assert!(err && text.starts_with("That report no longer exists."), "{text}");
+    let (text, err) = tool(&t, &owners_agent, "update_report", done).await;
+    assert!(!err, "{text}");
+    assert!(text.starts_with("Marked \"get_issue doesn't say which page it was on\" done: shipped."), "{text}");
+
+    // Priya's agent, and the app, see how it ended.
+    let (text, err) = tool(&t, &secret, "list_reports", json!({ "show": "done" })).await;
+    assert!(!err && text.contains("- Status: Shipped. list_issues shows the page. In 9.9.10."), "{text}");
+    let r = t.get("/api/v1/agents", Some(&priya)).await;
+    assert_eq!(r.body["reports"][0]["outcome"], "shipped");
+    assert_eq!(r.body["reports"][0]["note"], "list_issues shows the page. In 9.9.10.");
+    let (text, err) = tool(&t, &owners_agent, "update_report", json!({ "report": id, "outcome": "reopen" })).await;
+    assert!(!err && text.starts_with("Reopened "), "{text}");
+    let r = t.get("/api/v1/agents", Some(&priya)).await;
+    assert_eq!(r.body["reports"][0]["done"], false);
+    assert_eq!(r.body["reports"][0]["outcome"], Value::Null);
 }
 
 #[tokio::test]

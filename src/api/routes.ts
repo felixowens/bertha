@@ -85,7 +85,8 @@ export const routes = {
   // ── Agents ──
   createAccessToken: (name) => write<Result<G.CreatedToken, G.CreateAccessTokenFailure>, G.CreateAccessTokenInput>("/agents/tokens", { name }),
   revokeAccessToken: (tokenId) => write<Result<null, G.RevokeAccessTokenFailure>>(`/agents/tokens/${seg(tokenId)}/revoke`),
-  setAgentReportDone: (reportId, done) => write<Result<null, G.SetAgentReportDoneFailure>, G.AgentReportDoneInput>(`/agents/reports/${seg(reportId)}/done`, { done }),
+  setAgentReportDone: (reportId, done, outcome, note) =>
+    write<Result<null, G.SetAgentReportDoneFailure>, G.AgentReportDoneInput>(`/agents/reports/${seg(reportId)}/done`, { done, outcome, note }),
 
   // ── Session ──
   signIn: (email, next?: string) => write<Result<G.EmailLinkHandoff, G.SignInFailure>, G.SignInInput>("/sign-in", { email, next }),
