@@ -9,6 +9,8 @@ release by itself (see `deploy/README.md`).
 
 ## Unreleased
 
+## 0.14.1 · 2026-12-14
+
 ### bertha
 
 - Marking an agent's report done now says how it ended: shipped, deferred or rejected,
