@@ -541,6 +541,29 @@ export type LogUsage = {
   droppedToday: number
 }
 
+// ── Inbound filters ─────────────────────────────────────────────────────
+
+/**
+ * A reason bertha drops a browser's event as it arrives, because it isn't the app's
+ * fault: a browser driven by a script, a crawler, or an error thrown wholly inside code
+ * the page didn't load (an extension's, or a script an in-app browser injects).
+ */
+export type InboundFilter = "automated_browser" | "crawler" | "injected_code"
+
+/** Which filters a project has on. A new project has them all. */
+export type ProjectFilters = { automatedBrowser: boolean; crawler: boolean; injectedCode: boolean }
+
+/** All bertha keeps of a dropped event. */
+export type FilteredSample = { at: IsoDate; message: string; userAgent: string | null }
+
+export type FilterUsage = {
+  filter: InboundFilter
+  droppedToday: number
+  dropped30d: number
+  /** The last event it dropped; null if it dropped nothing in 30 days. */
+  last: FilteredSample | null
+}
+
 // ── Releases ────────────────────────────────────────────────────────────
 
 export type Release = {

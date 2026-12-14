@@ -10,7 +10,7 @@ use bertha_core::ids::{IssueId, ProjectId};
 use bertha_core::ingest::{IngestEvent, limits};
 use bertha_core::live::LiveEvent;
 use bertha_db::Db;
-use bertha_db::writes::ingest::{Change, Ingested, KeyedProject};
+use bertha_db::writes::ingest::{Change, Dropped, Ingested, KeyedProject};
 use bertha_ingest::{Context, SourceMap, debug_ids, normalize, parse_map};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -35,6 +35,8 @@ const LOG_BURST: f64 = bertha_core::logs::limits::LINES_PER_MINUTE as f64;
 pub struct Job {
     pub project: KeyedProject,
     pub events: Vec<IngestEvent>,
+    /// What the project's inbound filters took out of the request, to be counted.
+    pub dropped: Vec<Dropped>,
     pub ctx: Context,
 }
 
@@ -76,7 +78,7 @@ impl Pipeline {
 async fn run(mut rx: mpsc::Receiver<Job>, db: Db, live: Live, alerter: Alerter, maps: MapCache) {
     while let Some(job) = rx.recv().await {
         let project = job.project.id.clone();
-        let n = job.events.len();
+        let n = job.events.len() + job.dropped.len();
         if let Err(e) = process(&db, &live, &alerter, &maps, job).await {
             tracing::error!(error = ?e, %project, events = n, "ingest batch failed");
         }
@@ -85,7 +87,16 @@ async fn run(mut rx: mpsc::Receiver<Job>, db: Db, live: Live, alerter: Alerter, 
 }
 
 async fn process(db: &Db, live: &Live, alerter: &Alerter, maps: &MapCache, job: Job) -> anyhow::Result<()> {
-    let Job { project, events, ctx } = job;
+    let Job { project, events, dropped, ctx } = job;
+    if !dropped.is_empty() {
+        // Counting is best effort: the events that weren't dropped still go in.
+        if let Err(e) = db.record_filtered(&project.id, &dropped).await {
+            tracing::error!(error = ?e, project = %project.id, "counting filtered events failed");
+        }
+    }
+    if events.is_empty() {
+        return Ok(());
+    }
     let wanted: BTreeSet<String> = events.iter().flat_map(debug_ids).collect();
     let mut loaded: HashMap<String, Arc<SourceMap>> = HashMap::new();
     for id in wanted {

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE projects SET filter_automated_browser = ?, filter_crawler = ?, filter_injected_code = ?\n                 WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "7351430ea1329bc7edd03571089e0106c4be537a8189e92bd9afbdc689d21109"
+}

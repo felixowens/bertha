@@ -339,7 +339,27 @@ test("a page's error and the server error its request caused list each other", a
   const shopUrl = `http://127.0.0.1:${(shop.address() as AddressInfo).port}`
   const visitor = await (await browser.newContext({ viewport: { width: 1194, height: 702 } })).newPage()
   try {
+    // This browser is driven by a script, so the page's error is dropped and counted. The
+    // server's own error isn't: it's kept, whoever made the request.
     await visitor.goto(`${shopUrl}/checkout`)
+    await page.goto(url("/projects"))
+    await page.getByRole("link", { name: /Shop web/ }).first().click()
+    await page.getByRole("link", { name: "Settings", exact: true }).click()
+    const automated = page.getByRole("listitem").filter({ has: page.getByRole("switch", { name: "Automated browsers" }) })
+    await expect(async () => {
+      await page.reload()
+      await expect(automated.getByText("Error: Payment failed with 500")).toBeVisible({ timeout: 1000 })
+    }).toPass({ timeout: 20_000 })
+    await expect(automated).toContainText("1 today")
+    await page.goto(url("/issues"))
+    await expect(page.getByText("Card declined by the test gateway")).toBeVisible()
+    await expect(page.getByText("Payment failed with 500")).toHaveCount(0)
+
+    // With the filter off, the same visit makes an issue.
+    await page.goBack()
+    await automated.getByRole("switch", { name: "Automated browsers" }).click()
+    await expect(page.getByText("Keeping events from automated browsers.")).toBeVisible()
+    await visitor.reload()
     await expect(async () => {
       await page.goto(url("/issues"))
       await expect(page.getByText("Payment failed with 500")).toBeVisible({ timeout: 1000 })

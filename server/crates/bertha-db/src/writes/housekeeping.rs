@@ -146,6 +146,9 @@ impl Db {
         .await?
         .rows_affected();
         sqlx::query!("DELETE FROM alert_cooldowns WHERE until < ?", now).execute(&self.write).await?;
+        // The settings page shows 30 days of what the filters dropped.
+        let filtered_before = now.div_euclid(DAY) - 60;
+        sqlx::query!("DELETE FROM filtered_events WHERE day < ?", filtered_before).execute(&self.write).await?;
         let logs = self.sweep_logs().await?;
         (swept.logs_expired, swept.logs_evicted) = (logs.expired, logs.evicted);
         Ok(swept)

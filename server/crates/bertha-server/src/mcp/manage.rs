@@ -9,6 +9,7 @@ use bertha_core::domain::{
     AlertDestination, AlertRule, AlertTrigger, Environment, LogLevel, LogMatch, Monitor, MonitorState, ProjectIds,
     ProjectLogSettings, Runtime, Spike, TimeRange,
 };
+use bertha_core::filters::ProjectFilters;
 use bertha_core::ids::DestinationId;
 use bertha_core::pages::AlertsData;
 use bertha_db::Viewer;
@@ -93,6 +94,9 @@ pub fn list() -> Vec<Value> {
                     "watch_fixes": { "type": "boolean", "description": "Whether bertha follows fixes on GitHub and resolves issues when they ship." },
                     "log_level": { "type": "string", "enum": ["debug", "info", "warning", "error", "fatal"], "description": "Keep log lines at this level and up." },
                     "log_retention_days": { "type": "integer", "minimum": 1, "maximum": 90, "description": "Keep log lines this many days." },
+                    "filter_automated_browsers": { "type": "boolean", "description": "Drop events from browsers driven by a script (navigator.webdriver) or headless by their user agent, as they arrive. On unless turned off." },
+                    "filter_crawlers": { "type": "boolean", "description": "Drop browser events whose user agent is a search, preview or SEO crawler's. On unless turned off." },
+                    "filter_injected_code": { "type": "boolean", "description": "Drop errors thrown wholly inside code the page didn't load: a browser extension's, or a script an in-app browser injects. On unless turned off." },
                 },
                 "required": ["project"],
             },
@@ -280,6 +284,9 @@ struct UpdateProjectArgs {
     watch_fixes: Option<bool>,
     log_level: Option<String>,
     log_retention_days: Option<u32>,
+    filter_automated_browsers: Option<bool>,
+    filter_crawlers: Option<bool>,
+    filter_injected_code: Option<bool>,
 }
 
 async fn update_project(s: &AppState, v: &Viewer, args: Result<UpdateProjectArgs, String>) -> Reply {
@@ -303,8 +310,10 @@ async fn update_project(s: &AppState, v: &Viewer, args: Result<UpdateProjectArgs
     note(a.brief.is_some(), "brief");
     note(a.watch_fixes.is_some(), "fix watching");
     note(a.log_level.is_some() || a.log_retention_days.is_some(), "logs");
+    let filters = [a.filter_automated_browsers, a.filter_crawlers, a.filter_injected_code];
+    note(filters.iter().any(Option::is_some), "filters");
     if changed.is_empty() {
-        return Err("Say what to change: name, client, url, repo_url, runtimes, environments, brief, watch_fixes, log_level or log_retention_days. Nothing was changed.".to_owned());
+        return Err("Say what to change: name, client, url, repo_url, runtimes, environments, brief, watch_fixes, log_level, log_retention_days or a filter. Nothing was changed.".to_owned());
     }
 
     let logs = match (choice(a.log_level.as_deref(), "log level", LogLevel::parse)?, a.log_retention_days) {
@@ -330,6 +339,11 @@ async fn update_project(s: &AppState, v: &Viewer, args: Result<UpdateProjectArgs
         brief: a.brief.or(now.brief),
         watch_fixes: a.watch_fixes,
         logs,
+        filters: filters.iter().any(Option::is_some).then(|| ProjectFilters {
+            automated_browser: a.filter_automated_browsers.unwrap_or(now.filters.automated_browser),
+            crawler: a.filter_crawlers.unwrap_or(now.filters.crawler),
+            injected_code: a.filter_injected_code.unwrap_or(now.filters.injected_code),
+        }),
     };
     match s.db.update_project(v, &id, &input).await.map_err(db_error)? {
         Some(Outcome::Ok(_)) => {}

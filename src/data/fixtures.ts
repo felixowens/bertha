@@ -4,12 +4,14 @@ import type {
   AgentReport,
   Activity,
   Environment,
+  FilterUsage,
   FixWatch,
   Event,
   Issue,
   IssueFilter,
   IssueSummary,
   LogFilter,
+  ProjectFilters,
   LogLine,
   LogList,
   LogVolume,
@@ -38,6 +40,7 @@ import { DEFAULT_FILTER } from "@/components/issues/filters"
 import { invites, shells } from "../../fixtures/shell"
 import { liveReplay } from "../../fixtures/live"
 import { DEFAULT_LOG_SETTINGS, liveLogs, logDrops, logLines, logSettings } from "../../fixtures/logs"
+import { DEFAULT_FILTERS, INBOUND_FILTERS, filterSettings, filteredDays } from "../../fixtures/filters"
 import { BUCKET_SECONDS, LOG_LEVELS, RANGE_MS as LOG_RANGE_MS, atLeast, matchesLine, parseLogQuery, patternIdOf, templateOf, worse } from "@/lib/logs"
 import { traces } from "../../fixtures/traces"
 import type { ActiveScenario } from "./scenario"
@@ -277,6 +280,25 @@ export function createFixtureBackend(scenario: ActiveScenario): Backend {
   const logStore: LogLine[] = logMode === "none" || scenario.reads === "empty" ? [] : clone(logLines)
   const keepLogs = clone(logSettings)
   const keepOf = (projectId: string) => keepLogs[projectId] ?? DEFAULT_LOG_SETTINGS
+
+  // ── Inbound filters ──── `&filters=quiet`: nothing has been dropped; `off`: all three are off.
+  const filterMode = scenario.params.filters
+  const filtersOn: Record<string, ProjectFilters> = clone(filterSettings)
+  const filtersOf = (projectId: string): ProjectFilters =>
+    filterMode === "off" ? { automatedBrowser: false, crawler: false, injectedCode: false } : (filtersOn[projectId] ?? DEFAULT_FILTERS)
+  const filteredFor = (projectId: string): FilterUsage[] => {
+    const days = filterMode === "quiet" || scenario.reads === "empty" ? [] : filteredDays.filter((d) => d.projectId === projectId)
+    const day = (at: number | string) => Math.floor((typeof at === "number" ? at : Date.parse(at)) / 86_400_000)
+    return INBOUND_FILTERS.map((filter) => {
+      const mine = days.filter((d) => d.filter === filter && day(d.last.at) > day(now) - 30)
+      return {
+        filter,
+        droppedToday: sum(mine.filter((d) => day(d.last.at) === day(now)).map((d) => d.dropped)),
+        dropped30d: sum(mine.map((d) => d.dropped)),
+        last: clone(mine.at(-1)?.last ?? null),
+      }
+    })
+  }
   const ms = (l: LogLine) => Date.parse(l.at)
   /** Lines are ordered by time, then id; a cursor is the line it's after or before. */
   const cursorOf = (l: LogLine | null, at = now) => (l ? `${l.at}|${l.id}` : `${new Date(at).toISOString()}|`)
@@ -893,6 +915,8 @@ export function createFixtureBackend(scenario: ActiveScenario): Backend {
           monitors: project.monitorIds.map((id) => monitorList.find((m) => m.id === id)).filter((m): m is Monitor => !!m),
           members: members.filter((m) => m.projectIds === "all" || m.projectIds.includes(projectId)),
           logs: clone(keepOf(projectId)),
+          filters: { ...filtersOf(projectId) },
+          filtered: filteredFor(projectId),
           logUsage: (() => {
             const own = logStore.filter((l) => l.projectId === projectId)
             return {
@@ -1093,13 +1117,14 @@ export function createFixtureBackend(scenario: ActiveScenario): Backend {
         const name = input.name.trim()
         if (projectList.some((p) => p.id !== projectId && p.name.toLowerCase() === name.toLowerCase())) return fail("name_taken")
         const p = projectOf(projectId)
-        const { brief, watchFixes: watch, logs, ...fields } = input
+        const { brief, watchFixes: watch, logs, filters, ...fields } = input
         if (brief && brief.trim().length > 4000) throw new Error("A brief can be up to 4000 characters. Nothing was changed.")
         if (logs && !(Number.isInteger(logs.retentionDays) && logs.retentionDays >= 1 && logs.retentionDays <= 90))
           throw new Error("Logs can be kept for 1 to 90 days. Nothing was changed.")
         Object.assign(p, { ...fields, name })
         if (watch !== undefined) watchFixes[projectId] = watch
         if (logs) keepLogs[projectId] = { ...logs }
+        if (filters) filtersOn[projectId] = { ...filters }
         if (brief?.trim()) briefs[projectId] = brief.trim()
         else delete briefs[projectId]
         return { ok: true, value: clone(p) }

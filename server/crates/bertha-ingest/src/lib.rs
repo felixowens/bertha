@@ -21,6 +21,7 @@ use bertha_db::writes::ingest::NewEvent;
 use sha2::{Digest, Sha256};
 pub use sourcemap::SourceMap;
 
+pub mod csp;
 pub mod otlp;
 
 /// Events older than this are stored as if they happened this long ago.

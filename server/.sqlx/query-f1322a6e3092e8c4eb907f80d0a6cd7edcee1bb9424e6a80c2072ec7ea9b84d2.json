@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT watch_fixes AS \"watch_fixes: bool\", log_min_level, log_retention_days AS \"days: i64\",\n                      filter_automated_browser AS \"automated_browser: bool\", filter_crawler AS \"crawler: bool\",\n                      filter_injected_code AS \"injected_code: bool\"\n               FROM projects WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "watch_fixes: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "watch_fixes"
+          }
+        }
+      },
+      {
+        "name": "log_min_level",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "log_min_level"
+          }
+        }
+      },
+      {
+        "name": "days: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "log_retention_days"
+          }
+        }
+      },
+      {
+        "name": "automated_browser: bool",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "filter_automated_browser"
+          }
+        }
+      },
+      {
+        "name": "crawler: bool",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "filter_crawler"
+          }
+        }
+      },
+      {
+        "name": "injected_code: bool",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "filter_injected_code"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f1322a6e3092e8c4eb907f80d0a6cd7edcee1bb9424e6a80c2072ec7ea9b84d2"
+}

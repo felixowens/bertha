@@ -5,6 +5,7 @@ import { alertRules, destinations } from "../fixtures/alerts.ts"
 import { events } from "../fixtures/events.ts"
 import { issues } from "../fixtures/issues.ts"
 import { logLines, logSettings } from "../fixtures/logs.ts"
+import { filterSettings, filteredDays } from "../fixtures/filters.ts"
 import { monitorHistory, monitors } from "../fixtures/monitors.ts"
 import { members } from "../fixtures/people.ts"
 import { briefs, projectSetups, projects } from "../fixtures/projects.ts"
@@ -32,6 +33,8 @@ const data = {
   // Oldest first. Projects missing from logSettings keep info and above for 14 days.
   logs: logLines,
   logSettings,
+  filterSettings,
+  filtered: filteredDays,
   invites: Object.fromEntries(Object.entries(invites).map(([token, i]) => [token, i.status])),
 }
 writeFileSync(out, JSON.stringify(data) + "\n")

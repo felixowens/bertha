@@ -742,3 +742,172 @@ async fn a_project_connects_before_its_first_error() {
         assert_eq!(s["connection"]["running"]["environment"], "production");
     }
 }
+
+async fn settings(t: &TestApp, cookie: &str, project: &str) -> Value {
+    t.get(&format!("/api/v1/projects/{project}/settings"), Some(cookie)).await.body
+}
+
+/// Waits for the worker to count what a filter dropped.
+async fn filtered(t: &TestApp, cookie: &str, project: &str, filter: &str, at_least: u64) -> Value {
+    for _ in 0..200 {
+        let s = settings(t, cookie, project).await;
+        let usage = s["filtered"].as_array().unwrap().iter().find(|f| f["filter"] == filter).unwrap().clone();
+        if usage["droppedToday"].as_u64().unwrap() >= at_least {
+            return usage;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{filter} never dropped {at_least}");
+}
+
+const BOT: &str = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
+
+#[tokio::test]
+async fn inbound_filters_drop_and_count() {
+    let t = app().await;
+    let c = t.sign_in(OWNER).await;
+    let (key, _) = keys(&t, "p-tides").await;
+
+    let s = settings(&t, &c, "p-tides").await;
+    assert_eq!(s["filters"], json!({ "automatedBrowser": true, "crawler": true, "injectedCode": true }));
+    assert_eq!(s["filtered"].as_array().unwrap().len(), 3);
+
+    let mut by_bot = thrown("Crawled into a wall");
+    by_bot["context"] = json!({ "userAgent": BOT });
+    let mut driven = thrown("Driven into a wall");
+    driven["context"] = json!({ "automated": true, "userAgent": "Mozilla/5.0 Chrome/140" });
+    let extension = json!({
+        "timestamp": "2026-10-13T09:00:00Z",
+        "exception": { "type": "TypeError", "message": "honey is not defined", "frames": [
+            { "file": "file:///Applications/Honey.app/Contents/PlugIns/Ext.appex/Contents/Resources/Honey.safariextension/h0.js", "function": "a", "line": 1, "column": 2 },
+        ]},
+    });
+    let events = json!([by_bot, driven, extension, thrown("A real one")]);
+    let r = ingest(&t, "/ingest/v1/events", Some(&key), batch(events.clone())).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{:?}", r.body);
+    assert_eq!(r.body, json!({ "accepted": 4, "rejected": 0 }), "a dropped event is nothing for the SDK to retry");
+
+    issue_named(&t, &c, "A real one").await;
+    let crawler = filtered(&t, &c, "p-tides", "crawler", 1).await;
+    assert_eq!(crawler["dropped30d"], 1);
+    assert_eq!(crawler["last"]["message"], "TypeError: Crawled into a wall");
+    assert_eq!(crawler["last"]["userAgent"], BOT);
+    assert_eq!(
+        filtered(&t, &c, "p-tides", "automated_browser", 1).await["last"]["message"],
+        "TypeError: Driven into a wall"
+    );
+    assert_eq!(
+        filtered(&t, &c, "p-tides", "injected_code", 1).await["last"]["message"],
+        "TypeError: honey is not defined"
+    );
+    let r = t.post("/api/v1/issues/query", Some(&c), json!({ "filter": all_issues() })).await;
+    let messages: Vec<_> = r.body["issues"].as_array().unwrap().iter().map(|i| i["message"].clone()).collect();
+    for gone in ["Crawled into a wall", "Driven into a wall", "honey is not defined"] {
+        assert!(!messages.contains(&json!(gone)), "{gone} was stored");
+    }
+
+    // A batch that's all dropped is still taken.
+    let r = ingest(&t, "/ingest/v1/events", Some(&key), batch(json!([events[0]]))).await;
+    assert_eq!((r.status, &r.body), (StatusCode::ACCEPTED, &json!({ "accepted": 1, "rejected": 0 })));
+    assert_eq!(filtered(&t, &c, "p-tides", "crawler", 2).await["dropped30d"], 2);
+
+    // Off, the same event is kept. The other switches stay as they were.
+    let now = settings(&t, &c, "p-tides").await;
+    let p = &now["project"];
+    let input = json!({
+        "name": p["name"], "client": p["client"], "url": p["url"], "runtimes": p["runtimes"],
+        "environments": p["environments"],
+        "filters": { "automatedBrowser": true, "crawler": false, "injectedCode": true },
+    });
+    let r = t.post("/api/v1/projects/p-tides", Some(&c), input).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(settings(&t, &c, "p-tides").await["filters"]["crawler"], false);
+    let r = ingest(&t, "/ingest/v1/events", Some(&key), batch(json!([events[0]]))).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED);
+    issue_named(&t, &c, "Crawled into a wall").await;
+    assert_eq!(settings(&t, &c, "p-tides").await["filtered"][1]["droppedToday"], 2, "its count stays to be read");
+}
+
+/// A report the way a browser sends it: no key header, its own content type.
+async fn csp(t: &TestApp, path: &str, content_type: &str, user_agent: &str, body: Value) -> Reply {
+    let req = Request::post(path)
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::ORIGIN, "https://kiln.test")
+        .header(header::USER_AGENT, user_agent)
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    t.send(req).await
+}
+
+#[tokio::test]
+async fn csp_reports_become_issues() {
+    let t = app().await;
+    let c = t.sign_in(OWNER).await;
+    let (key, _) = keys(&t, "p-tides").await;
+    let path = format!("/ingest/v1/csp?key={key}&environment=production&release=2.4.1");
+    let safari = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15";
+    let report = |blocked: &str, directive: &str| {
+        json!({ "csp-report": {
+            "document-uri": "https://kiln.test/basket", "effective-directive": directive,
+            "violated-directive": directive, "blocked-uri": blocked, "disposition": "report",
+            "source-file": "https://kiln.test/assets/index.js", "line-number": 4,
+        }})
+    };
+
+    let r = csp(&t, "/ingest/v1/csp", "application/csp-report", safari, report("eval", "script-src")).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let r = csp(&t, &path, "application/csp-report", safari, json!({ "hello": 1 })).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+
+    for (blocked, directive) in [
+        ("https://fonts.example/a.woff2?v=1", "font-src"),
+        ("https://fonts.example/a.woff2?v=2", "font-src"),
+        ("eval", "script-src"),
+        ("https://connect.facebook.net/en_US/pcm.js", "script-src-elem"),
+        ("chrome-extension", "script-src-elem"),
+    ] {
+        let r = csp(&t, &path, "application/csp-report", safari, report(blocked, directive)).await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.body);
+    }
+    let modern = json!([{ "type": "csp-violation", "url": "https://kiln.test/", "body": {
+        "documentURL": "https://kiln.test/", "effectiveDirective": "img-src",
+        "blockedURL": "https://tracker.example/p.gif", "disposition": "enforce",
+    }}]);
+    let r = csp(&t, &path, "application/reports+json", safari, modern).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    let r = csp(&t, &path, "application/csp-report", BOT, report("data", "img-src")).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+
+    let font = issue_named(&t, &c, "CSP violation: https://fonts.example/a.woff2 under font-src").await;
+    assert_eq!(font["eventCount"], 2, "the query string doesn't split it");
+    assert_eq!(font["level"], "warning", "report-only blocked nothing");
+    let eval = issue_named(&t, &c, "CSP violation: eval under script-src").await;
+    assert_ne!(eval["id"], font["id"]);
+    let img = issue_named(&t, &c, "CSP violation: https://tracker.example/p.gif under img-src").await;
+    assert_eq!(img["level"], "error");
+
+    let injected = filtered(&t, &c, "p-tides", "injected_code", 2).await;
+    assert!(injected["last"]["message"].as_str().unwrap().starts_with("CSP violation: "), "{injected}");
+    assert_eq!(filtered(&t, &c, "p-tides", "crawler", 1).await["last"]["userAgent"], BOT);
+    let r = t.post("/api/v1/issues/query", Some(&c), json!({ "filter": all_issues() })).await;
+    let csp_issues = r.body["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["message"].as_str().unwrap().starts_with("CSP"))
+        .count();
+    assert_eq!(csp_issues, 3, "{:?}", r.body["issues"]);
+
+    // A browser asks before sending a report cross-origin with this content type.
+    let preflight = Request::builder()
+        .method("OPTIONS")
+        .uri(&path)
+        .header(header::ORIGIN, "https://kiln.test")
+        .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+        .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "content-type")
+        .body(Body::empty())
+        .unwrap();
+    let r = t.send(preflight).await;
+    assert!(r.status.is_success(), "{:?}", r.status);
+    assert_eq!(r.headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN).unwrap(), "*");
+}

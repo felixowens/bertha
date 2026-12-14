@@ -19,6 +19,8 @@ import type {
   LogList,
   LogPatternList,
   LogUsage,
+  FilterUsage,
+  ProjectFilters,
   Member,
   Monitor,
   Person,
@@ -177,6 +179,9 @@ export type ProjectSettingsPage = Loadable<{
   fixWatching: "on" | "off" | "no_token" | "not_github" | "no_repo"
   logs: ProjectLogSettings
   logUsage: LogUsage
+  filters: ProjectFilters
+  /** One per filter: automated browsers, crawlers, injected code. */
+  filtered: FilterUsage[]
   setup: ProjectSetup
   /** Oldest first. */
   monitors: Monitor[]

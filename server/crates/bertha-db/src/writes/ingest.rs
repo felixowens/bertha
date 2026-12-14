@@ -6,13 +6,17 @@
 //! and every function here takes the project that key belongs to.
 
 use bertha_core::domain::{Activity, ConnectionVia, Environment, Level, UnsnoozeReason};
+use bertha_core::filters::{FilterUsage, FilteredSample, InboundFilter, ProjectFilters};
 use bertha_core::ids::{EventId, IssueId, ProjectId, ReleaseId};
-use bertha_core::time::{IsoDate, Millis, floor_hour};
+use bertha_core::time::{DAY, IsoDate, Millis, floor_hour};
 
 use super::issues::add_activity;
 use crate::codec::{env_bit, short_id, to_blob};
 use crate::stored::StoredEvent;
 use crate::{Db, Result};
+
+/// Characters kept of a dropped event's message and user agent.
+const SAMPLE_CHARS: usize = 300;
 
 /// Value rows kept per tag key per issue; rarer values only count towards `distinct`.
 pub const TAG_VALUES_PER_KEY: i64 = 50;
@@ -23,6 +27,16 @@ pub struct KeyedProject {
     pub id: ProjectId,
     pub key: String,
     pub name: String,
+    /// The inbound filters it has on.
+    pub filters: ProjectFilters,
+}
+
+/// An event an inbound filter dropped: all bertha keeps of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dropped {
+    pub filter: InboundFilter,
+    pub message: String,
+    pub user_agent: Option<String>,
 }
 
 /// One event, ready to store: grouped, symbolicated and bounded by `bertha-ingest`.
@@ -92,17 +106,98 @@ fn severity(l: &str) -> u8 {
 
 impl Db {
     pub async fn project_by_ingest_key(&self, key: &str) -> Result<Option<KeyedProject>> {
-        let row = sqlx::query!("SELECT id, key, name FROM projects WHERE ingest_key = ?", key)
-            .fetch_optional(&self.read)
+        let row = sqlx::query!(
+            r#"SELECT id, key, name, filter_automated_browser AS "automated_browser: bool",
+                      filter_crawler AS "crawler: bool", filter_injected_code AS "injected_code: bool"
+               FROM projects WHERE ingest_key = ?"#,
+            key
+        )
+        .fetch_optional(&self.read)
+        .await?;
+        Ok(row.map(|r| KeyedProject {
+            id: ProjectId(r.id),
+            key: r.key,
+            name: r.name,
+            filters: ProjectFilters {
+                automated_browser: r.automated_browser,
+                crawler: r.crawler,
+                injected_code: r.injected_code,
+            },
+        }))
+    }
+
+    /// Counts what the filters dropped from one request, and keeps the last of each as
+    /// the day's sample.
+    pub async fn record_filtered(&self, project: &ProjectId, dropped: &[Dropped]) -> Result<()> {
+        let now = self.now();
+        let day = now.div_euclid(DAY);
+        let mut tx = self.write.begin().await?;
+        for d in dropped {
+            let filter = d.filter.as_str();
+            let message = d.message.chars().take(SAMPLE_CHARS).collect::<String>();
+            let user_agent = d.user_agent.as_deref().map(|ua| ua.chars().take(SAMPLE_CHARS).collect::<String>());
+            sqlx::query!(
+                "INSERT INTO filtered_events (project_id, day, filter, dropped, last_at, last_message, last_user_agent)
+                 VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6)
+                 ON CONFLICT (project_id, day, filter) DO UPDATE SET
+                   dropped = dropped + 1, last_at = ?4, last_message = ?5, last_user_agent = ?6",
+                project.0,
+                day,
+                filter,
+                now,
+                message,
+                user_agent
+            )
+            .execute(&mut *tx)
             .await?;
-        Ok(row.map(|r| KeyedProject { id: ProjectId(r.id), key: r.key, name: r.name }))
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// What each filter dropped from a project in the last 30 days. The caller checks
+    /// the viewer may see it.
+    pub(crate) async fn filter_usage(&self, project: &ProjectId) -> Result<Vec<FilterUsage>> {
+        let today = self.now().div_euclid(DAY);
+        let since = today - 29;
+        let rows = sqlx::query!(
+            r#"SELECT filter, day, dropped, last_at, last_message, last_user_agent
+               FROM filtered_events WHERE project_id = ? AND day >= ? ORDER BY day DESC"#,
+            project.0,
+            since
+        )
+        .fetch_all(&self.read)
+        .await?;
+        Ok(InboundFilter::ALL
+            .into_iter()
+            .map(|filter| {
+                let mine = || rows.iter().filter(|r| r.filter == filter.as_str());
+                let count = |n: i64| u32::try_from(n.max(0)).unwrap_or(u32::MAX);
+                FilterUsage {
+                    filter,
+                    dropped_today: count(mine().filter(|r| r.day == today).map(|r| r.dropped).sum()),
+                    dropped_30d: count(mine().map(|r| r.dropped).sum()),
+                    last: mine().next().map(|r| FilteredSample {
+                        at: IsoDate::from_millis(r.last_at),
+                        message: r.last_message.clone(),
+                        user_agent: r.last_user_agent.clone(),
+                    }),
+                }
+            })
+            .collect())
     }
 
     pub async fn project_by_upload_key(&self, key: &str) -> Result<Option<KeyedProject>> {
         let row = sqlx::query!("SELECT id, key, name FROM projects WHERE upload_key = ?", key)
             .fetch_optional(&self.read)
             .await?;
-        Ok(row.map(|r| KeyedProject { id: ProjectId(r.id), key: r.key, name: r.name }))
+        // Uploads aren't events, so nothing reads the filters here.
+        Ok(row.map(|r| KeyedProject {
+            id: ProjectId(r.id),
+            key: r.key,
+            name: r.name,
+            filters: ProjectFilters::default(),
+        }))
     }
 
     /// Stores a batch in one transaction: all of it or, on a database error, none.

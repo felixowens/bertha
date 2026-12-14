@@ -1361,6 +1361,24 @@ pub fn project(d: &ProjectSettings, base: &str, with_setup: bool) -> String {
         d.log_usage.lines,
         bytes(d.log_usage.bytes)
     );
+    for f in &d.filtered {
+        if !d.filters.on(f.filter) {
+            line!(out, "- Filter, {}: off", f.filter.label());
+            continue;
+        }
+        let last = f
+            .last
+            .as_ref()
+            .map(|l| format!("; the last was \"{}\" at {}", one_line(&l.message), l.at.0))
+            .unwrap_or_default();
+        line!(
+            out,
+            "- Filter, {}: on; dropped {} today, {} in 30 days{last}",
+            f.filter.label(),
+            f.dropped_today,
+            f.dropped_30d
+        );
+    }
     line!(out, "- {base}/projects/{}", p.id.0);
     line!(out);
 

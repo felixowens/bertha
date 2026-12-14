@@ -76,6 +76,11 @@ describe("eventFrame", () => {
     })
     expect(eventFrame({ filename: "chrome-extension://abcd/inject.js", lineno: 1, colno: 2 }).inApp).toBe(false)
     expect(eventFrame({ filename: "iabjs://navigation_performance_logger_android", lineno: 1, colno: 2 }).inApp).toBe(false)
+    // Injected code with an ordinary scheme: an extension in an app's bundle, Facebook's in-app script.
+    const appex = "file:///Applications/PayPal%20Honey.app/Contents/PlugIns/Extension.appex/Contents/Resources/Honey.safariextension/h0.js"
+    expect(eventFrame({ filename: appex, lineno: 1, colno: 2 }).inApp).toBe(false)
+    expect(eventFrame({ filename: "https://connect.facebook.net/en_US/pcm.js", lineno: 1, colno: 2 }).inApp).toBe(false)
+    expect(eventFrame({ filename: "https://connect.facebook.net/en_US/sdk.js", lineno: 1, colno: 2 }).inApp).not.toBe(false)
   })
 
   it("marks a script with no URL as not the app's", () => {

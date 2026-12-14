@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::domain::*;
+use crate::filters::ProjectFilters;
 use crate::ids::*;
 
 /// The contract's `Result<T, F>`: `{ ok: true, value }` or
@@ -321,6 +322,10 @@ pub struct ProjectInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub logs: Option<ProjectLogSettings>,
+    /// Which inbound filters are on; absent, unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub filters: Option<ProjectFilters>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

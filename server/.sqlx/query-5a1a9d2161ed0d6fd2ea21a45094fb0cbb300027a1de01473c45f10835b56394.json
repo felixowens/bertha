@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE projects SET name = ?, name_norm = ?, client = ?, url = ?, repo_url = ?, runtimes = ?,\n                                 environments = ?, brief = ?, watch_fixes = COALESCE(?, watch_fixes),\n                                 log_min_level = COALESCE(?, log_min_level),\n                                 log_retention_days = COALESCE(?, log_retention_days),\n                                 filter_automated_browser = COALESCE(?, filter_automated_browser),\n                                 filter_crawler = COALESCE(?, filter_crawler),\n                                 filter_injected_code = COALESCE(?, filter_injected_code)\n             WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 15
+    },
+    "nullable": []
+  },
+  "hash": "5a1a9d2161ed0d6fd2ea21a45094fb0cbb300027a1de01473c45f10835b56394"
+}

@@ -3,6 +3,8 @@
 //!
 //! - `events` and `heartbeat` take the project's public ingest key, and so do `traces`
 //!   and `logs`, OTLP/HTTP's paths: an exporter pointed at `<bertha>/ingest` finds them.
+//! - `csp` takes Content Security Policy reports straight from browsers, with the ingest
+//!   key in the report URL's query.
 //! - `deploys` and `sourcemaps` take the secret upload key, used from CI only.
 //!
 //! The key goes in `Authorization: Bearer …`, or `?key=` where headers can't be set
@@ -22,14 +24,16 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use bertha_core::domain::{ConnectionVia, LogLevel};
+use bertha_core::filters;
 use bertha_core::ingest::{
     DeployRecorded, IngestDeploy, IngestError, IngestEvent, IngestHeartbeat, IngestResponse, SourceMapUploaded,
     environment_from, limits,
 };
+use bertha_core::time::IsoDate;
 use bertha_core::time::parse_millis;
-use bertha_db::writes::ingest::KeyedProject;
+use bertha_db::writes::ingest::{Dropped, KeyedProject};
 use bertha_ingest::otlp::{self, Encoding, parse_traces};
-use bertha_ingest::{Context, check, cut, parse_map};
+use bertha_ingest::{Context, check, csp, cut, parse_map};
 use serde::Deserialize;
 use tower_http::cors::{Any, CorsLayer};
 
@@ -44,6 +48,7 @@ pub fn router() -> Router<AppState> {
         .max_age(Duration::from_secs(24 * 60 * 60));
     Router::new()
         .route("/events", post(events).layer(DefaultBodyLimit::max(limits::BODY_BYTES)))
+        .route("/csp", post(csp_reports).layer(DefaultBodyLimit::max(csp::BODY_BYTES)))
         .route("/traces", post(traces).layer(DefaultBodyLimit::max(otlp::limits::BODY_BYTES)))
         .route("/logs", post(logs).layer(DefaultBodyLimit::max(otlp::limits::BODY_BYTES)))
         .route("/heartbeat", post(heartbeat).layer(DefaultBodyLimit::max(16 * 1024)))
@@ -204,24 +209,89 @@ async fn events(
     let before = events.len();
     events.retain(|e| check(e).is_ok());
     rejected += before - events.len();
-    if events.is_empty() {
+    // What the project's filters drop is taken, counted and not stored. To the SDK it was
+    // accepted: there's nothing for it to send again or warn about.
+    let mut dropped = Vec::new();
+    events.retain(|e| match filters::drops(e, &project.filters) {
+        Some(filter) => {
+            dropped.push(Dropped {
+                filter,
+                message: filters::describe(e),
+                user_agent: e.context.as_ref().and_then(|c| c.user_agent.clone()),
+            });
+            false
+        }
+        None => true,
+    });
+    if events.is_empty() && dropped.is_empty() {
         return Ok(reply(StatusCode::ACCEPTED, 0, rejected, None));
     }
 
     let (allowed, wait) = s.pipeline.limiter.take(&project.id, events.len(), Instant::now());
     rejected += events.len() - allowed;
     events.truncate(allowed);
-    if allowed == 0 {
+    if allowed == 0 && dropped.is_empty() {
         return Ok(reply(StatusCode::TOO_MANY_REQUESTS, 0, rejected, wait));
     }
+    let taken = allowed + dropped.len();
     let ctx = Context { received_at: s.db.now(), client_ip };
-    match s.pipeline.submit(Job { project, events, ctx }) {
-        Ok(()) => Ok(reply(StatusCode::ACCEPTED, allowed, rejected, wait)),
+    match s.pipeline.submit(Job { project, events, dropped, ctx }) {
+        Ok(()) => Ok(reply(StatusCode::ACCEPTED, taken, rejected, wait)),
         Err(_) => {
             tracing::warn!("ingest queue is full; asking SDKs to back off");
-            Ok(reply(StatusCode::TOO_MANY_REQUESTS, 0, rejected + allowed, Some(Duration::from_secs(5))))
+            Ok(reply(StatusCode::TOO_MANY_REQUESTS, 0, rejected + taken, Some(Duration::from_secs(5))))
         }
     }
+}
+
+#[derive(Deserialize)]
+struct CspQuery {
+    key: Option<String>,
+    environment: Option<String>,
+    release: Option<String>,
+}
+
+/// Content Security Policy reports, as browsers send them to a policy's `report-uri` or
+/// a `report-to` endpoint. The answer is always empty: a browser does nothing with it.
+/// Each violation becomes an event, grouped by what was blocked under which directive.
+async fn csp_reports(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<CspQuery>,
+    ClientIp(client_ip): ClientIp,
+    body: Bytes,
+) -> Result<Response, Fail> {
+    let project = ingest_project(&s, &headers, q.key).await?;
+    let Some(reports) = csp::parse(&body) else {
+        return Err(Fail::new(
+            StatusCode::BAD_REQUEST,
+            "The body isn't a CSP report. Point report-uri or a report-to endpoint here and let the browser send it.",
+        ));
+    };
+    let user_agent =
+        headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).map(|ua| cut(ua, limits::SHORT_CHARS));
+    let from = csp::Origin {
+        environment: q.environment.filter(|e| !e.trim().is_empty()),
+        release: q.release.filter(|r| !r.trim().is_empty()),
+    };
+    let now = s.db.now();
+    let mut events = Vec::new();
+    let mut dropped = Vec::new();
+    for report in reports {
+        match report.dropped_by(user_agent.as_deref(), &project.filters) {
+            Some(filter) => dropped.push(Dropped { filter, message: report.title(), user_agent: user_agent.clone() }),
+            None => events.push(report.into_event(IsoDate::from_millis(now).0, user_agent.as_deref(), &from)),
+        }
+    }
+    let (allowed, _) = s.pipeline.limiter.take(&project.id, events.len(), Instant::now());
+    events.truncate(allowed);
+    if !events.is_empty() || !dropped.is_empty() {
+        let ctx = Context { received_at: now, client_ip };
+        if s.pipeline.submit(Job { project, events, dropped, ctx }).is_err() {
+            tracing::warn!("ingest queue is full; a CSP report was dropped");
+        }
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 /// A batch whose events are read one by one: an event the SDK got wrong (a number

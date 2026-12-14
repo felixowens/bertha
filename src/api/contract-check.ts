@@ -104,6 +104,10 @@ same<G.EventLogs, C.EventLogs>(true)
 same<G.LogMatch, C.LogMatch>(true)
 same<G.ProjectLogSettings, C.ProjectLogSettings>(true)
 same<G.LogUsage, C.LogUsage>(true)
+same<G.InboundFilter, C.InboundFilter>(true)
+same<G.ProjectFilters, C.ProjectFilters>(true)
+same<G.FilteredSample, C.FilteredSample>(true)
+same<G.FilterUsage, C.FilterUsage>(true)
 
 // ── Pages ───────────────────────────────────────────────────────────────
 same<G.ShellData, Ready<P.AppShell>>(true)

@@ -25,6 +25,7 @@ import type {
   Member,
   Monitor,
   Project,
+  ProjectFilters,
   ProjectLogSettings,
   ProjectSetup,
   Prose,
@@ -114,6 +115,8 @@ export type ProjectInput = {
   watchFixes?: boolean
   /** Left out, unchanged. New projects keep info and above for 14 days. */
   logs?: ProjectLogSettings
+  /** Left out, unchanged. New projects have every filter on. */
+  filters?: ProjectFilters
 }
 
 export interface Backend {
@@ -167,7 +170,7 @@ export interface Backend {
 
   // ── Projects ───────────────────────────────────────────────────────────
   /** `key` is the issue id prefix; omitted, one is made from the name. It can't change later. */
-  createProject(input: Omit<ProjectInput, "brief" | "watchFixes" | "logs"> & { key?: string }): Promise<Result<{ project: Project; setup: ProjectSetup }, "name_taken" | "invalid_name" | "key_taken" | "invalid_key">>
+  createProject(input: Omit<ProjectInput, "brief" | "watchFixes" | "logs" | "filters"> & { key?: string }): Promise<Result<{ project: Project; setup: ProjectSetup }, "name_taken" | "invalid_name" | "key_taken" | "invalid_key">>
   updateProject(projectId: string, input: ProjectInput): Promise<Result<Project, "name_taken" | "invalid_name" | "permission_denied">>
   /** The old key stops working immediately; apps must be redeployed with the new one. */
   rotateIngestKey(projectId: string): Promise<Result<ProjectSetup, "permission_denied">>

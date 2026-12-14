@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO filtered_events (project_id, day, filter, dropped, last_at, last_message, last_user_agent)\n                 VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6)\n                 ON CONFLICT (project_id, day, filter) DO UPDATE SET\n                   dropped = dropped + 1, last_at = ?4, last_message = ?5, last_user_agent = ?6",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "0090aa4e691db99fe05548eeba9e5c32f592e7a6ef9ac07ee31b9a8d26709299"
+}

@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT filter, day, dropped, last_at, last_message, last_user_agent\n               FROM filtered_events WHERE project_id = ? AND day >= ? ORDER BY day DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "filter",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "filtered_events",
+            "name": "filter"
+          }
+        }
+      },
+      {
+        "name": "day",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "filtered_events",
+            "name": "day"
+          }
+        }
+      },
+      {
+        "name": "dropped",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "filtered_events",
+            "name": "dropped"
+          }
+        }
+      },
+      {
+        "name": "last_at",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "filtered_events",
+            "name": "last_at"
+          }
+        }
+      },
+      {
+        "name": "last_message",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "filtered_events",
+            "name": "last_message"
+          }
+        }
+      },
+      {
+        "name": "last_user_agent",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "filtered_events",
+            "name": "last_user_agent"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "730c129fc7d77f7dec83f4a237bad816aa5749b0375717e917d3b45d3d174ae4"
+}

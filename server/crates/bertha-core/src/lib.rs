@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod domain;
+pub mod filters;
 pub mod fixes;
 pub mod grouping;
 pub mod ids;

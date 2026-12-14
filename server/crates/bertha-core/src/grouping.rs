@@ -193,12 +193,31 @@ pub const INJECTED_SCHEMES: [&str; 7] = [
     "iabjs",
 ];
 
+/// Injected code that has an ordinary scheme, as a pattern JavaScript reads too: an
+/// extension Safari runs out of an app's bundle (`file:///Applications/….appex/…`), and
+/// the script Facebook's and Instagram's in-app browsers add to every page. The SDK and
+/// the app each declare `const INJECTED_ELSEWHERE = /…/i` with this source; a test below
+/// holds them to it.
+pub const INJECTED_ELSEWHERE: &str =
+    r"^file:\/\/.*\.(?:appex|safariextension)\/|^https?:\/\/connect\.facebook\.net\/(?:[^?#]*\/)?pcm\.js(?:[?#]|$)";
+
+static ELSEWHERE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!("(?i){INJECTED_ELSEWHERE}")).expect("valid regex"));
+
 /// Code the browser, an extension or the app around the page injected: never the app's own.
 pub fn is_injected(file: &str) -> bool {
     let f = file.trim_start();
     INJECTED_SCHEMES
         .iter()
         .any(|s| f.get(..s.len()).is_some_and(|p| p.eq_ignore_ascii_case(s)) && f[s.len()..].starts_with("://"))
+        || ELSEWHERE.is_match(f)
+}
+
+/// The same for what a CSP report names, where a browser may give only the scheme
+/// (`chrome-extension`) of something it blocked.
+pub fn is_injected_source(source: &str) -> bool {
+    let s = source.trim();
+    is_injected(s) || INJECTED_SCHEMES.iter().any(|scheme| s.eq_ignore_ascii_case(scheme))
 }
 
 #[cfg(test)]
@@ -361,6 +380,32 @@ mod tests {
         assert!(!is_injected("iabjs.js"));
     }
 
+    #[test]
+    fn injected_code_with_an_ordinary_scheme() {
+        for file in [
+            "file:///Applications/PayPal%20Honey.app/Contents/PlugIns/Extension.appex/Contents/Resources/Honey.safariextension/h0.js",
+            "file:///Applications/Some.app/Contents/PlugIns/Ext.appex/Contents/Resources/content.js",
+            "https://connect.facebook.net/en_US/pcm.js",
+            "https://connect.facebook.net/pcm.js?v=2",
+        ] {
+            assert!(is_injected(file), "{file}");
+            assert!(!guess_in_app(file), "{file}");
+        }
+        for file in [
+            "file:///Users/me/site/index.js",
+            "https://connect.facebook.net/en_US/sdk.js",
+            "https://connect.facebook.net.evil.example/en_US/pcm.js",
+            "https://kiln.example/connect.facebook.net/pcm.js",
+            "https://connect.facebook.net/en_US/pcm.json",
+        ] {
+            assert!(!is_injected(file), "{file}");
+        }
+        assert!(is_injected_source("chrome-extension"));
+        assert!(is_injected_source("Moz-Extension"));
+        assert!(!is_injected_source("eval"));
+        assert!(!is_injected_source("https"));
+    }
+
     /// The SDK marks these frames before they're sent and the app labels them, each from its
     /// own copy of the list, written as `const INJECTED = /^(?:a|b|c):\/\//i`.
     #[test]
@@ -375,6 +420,10 @@ mod tests {
             let mut theirs: Vec<&str> = list.split('|').collect();
             theirs.sort_unstable();
             assert_eq!(theirs, ours, "{path} lists different injected schemes from INJECTED_SCHEMES");
+            let line =
+                text.lines().find(|l| l.contains("const INJECTED_ELSEWHERE = /")).expect("declares INJECTED_ELSEWHERE");
+            let source = line.split_once("= /").and_then(|(_, r)| r.rsplit_once("/i")).expect("a regex literal").0;
+            assert_eq!(source, INJECTED_ELSEWHERE, "{path} has a different INJECTED_ELSEWHERE");
         }
     }
 }

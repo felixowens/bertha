@@ -43,7 +43,23 @@ pub fn snippets(runtimes: &[Runtime], ingest_key: &str, upload_key: &str, url: &
     if runtimes.contains(&Runtime::Server) {
         all.push(SetupSnippet { label: "Rust".to_owned(), code: rust(ingest_key, upload_key, url) });
     }
+    if runtimes.contains(&Runtime::Browser) {
+        all.push(SetupSnippet { label: "CSP reports".to_owned(), code: csp(ingest_key, url) });
+    }
     all
+}
+
+/// Content Security Policy reports, sent by browsers straight to bertha: no SDK and no
+/// handler in the app.
+fn csp(ingest_key: &str, url: &str) -> String {
+    let endpoint = format!("{url}/ingest/v1/csp?key={ingest_key}&environment=production");
+    format!(
+        "# Optional: what your Content Security Policy blocks, one issue per blocked source and directive.\n\
+         # Add both to the policy you already send. Browsers post the reports themselves.\n\
+         Content-Security-Policy-Report-Only: default-src 'self'; report-uri {endpoint}; report-to bertha\n\
+         Reporting-Endpoints: bertha=\"{endpoint}\"\n\n\
+         # What extensions and in-app browsers trip is dropped by the injected code filter."
+    )
 }
 
 /// The `bigbertha` crate: a server, most likely axum, logging with `tracing`.
@@ -150,9 +166,12 @@ mod tests {
     fn rust_for_servers() {
         let labels =
             |r: &[Runtime]| snippets(r, "bk", "bu", "https://b.dev").into_iter().map(|s| s.label).collect::<Vec<_>>();
-        assert_eq!(labels(&[Runtime::Browser, Runtime::Server]), ["Next.js", "Rust"]);
+        assert_eq!(labels(&[Runtime::Browser, Runtime::Server]), ["Next.js", "Rust", "CSP reports"]);
         assert_eq!(labels(&[Runtime::Edge]), ["Next.js"]);
-        assert_eq!(labels(&[Runtime::Browser]), ["Vite"]);
+        assert_eq!(labels(&[Runtime::Browser]), ["Vite", "CSP reports"]);
+        let csp = snippets(&[Runtime::Browser], "bk", "bu", "https://b.dev").remove(1).code;
+        assert!(csp.contains("report-uri https://b.dev/ingest/v1/csp?key=bk&environment=production; report-to bertha"));
+        assert!(!csp.contains("bu"), "the upload key never goes in a header");
         assert_eq!(labels(&[Runtime::Server]), ["Node", "Rust"]);
         let rust = snippets(&[Runtime::Server], "bk", "bu", "https://b.dev").remove(1).code;
         assert!(

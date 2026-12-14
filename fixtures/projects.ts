@@ -220,7 +220,7 @@ export const projects: Project[] = [
   }
 ]
 
-export const projectSetups: ProjectSetup[] = [
+const sdkSetups: ProjectSetup[] = [
   {
     "projectId": "p-kiln",
     "ingestKey": "7711956ee7f8d6da7eaf0c97d0ea2a1d",
@@ -482,6 +482,25 @@ export const projectSetups: ProjectSetup[] = [
     }
   }
 ]
+
+/** What the server adds for a project that runs in a browser: the policy headers that send CSP reports. */
+const cspSnippet = (ingestKey: string) => {
+  const endpoint = `https://bertha.sundial.dev/ingest/v1/csp?key=${ingestKey}&environment=production`
+  return [
+    "# Optional: what your Content Security Policy blocks, one issue per blocked source and directive.",
+    "# Add both to the policy you already send. Browsers post the reports themselves.",
+    `Content-Security-Policy-Report-Only: default-src 'self'; report-uri ${endpoint}; report-to bertha`,
+    `Reporting-Endpoints: bertha="${endpoint}"`,
+    "",
+    "# What extensions and in-app browsers trip is dropped by the injected code filter.",
+  ].join("\n")
+}
+
+export const projectSetups: ProjectSetup[] = sdkSetups.map((s) =>
+  projects.find((p) => p.id === s.projectId)?.runtimes.includes("browser")
+    ? { ...s, snippets: [...s.snippets, { label: "CSP reports", code: cspSnippet(s.ingestKey) }] }
+    : s,
+)
 
 /** Project briefs, by project id: what anyone triaging should know first. */
 export const briefs: Record<string, string> = {

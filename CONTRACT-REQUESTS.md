@@ -557,3 +557,31 @@ were made when the contract lived in `packet/`, a copy of the design packet.)
 - **Status:** applied (approved 2026-12-14). Fixtures: `ar-merge-timeout` shipped with a
   note, `ar-sourcemaps` deferred; scenario `agents-reports-all-done` leaves the rest done
   with no outcome.
+
+## 30. Inbound filters, and CSP reports
+
+- **What:** `domain.ts` gains `InboundFilter = "automated_browser" | "crawler" |
+  "injected_code"`, `ProjectFilters` (one boolean each, all on for a new project),
+  `FilteredSample` (`at`, `message`, `userAgent`) and `FilterUsage` (`filter`,
+  `droppedToday`, `dropped30d`, `last`). `ProjectSettingsPage` gains `filters` and
+  `filtered` (one `FilterUsage` per filter, in that order). `ProjectInput` gains an
+  optional `filters`; left out, unchanged.
+- **Why:** every site gets the same noise, and each app was writing its own list of
+  crawlers and extension schemes to keep it out. An event a filter matches is dropped as
+  it arrives, counted by day, and the last one dropped is kept as a sample so the filter
+  can be checked. They cover browser events only: a server error on a crawler's request is
+  kept. No custom rules: an SDK `fingerprint` or `beforeSend` covers the rest.
+- **Screen:** a "Filters" section in project settings: a switch per filter with what it
+  drops, its counts today and over 30 days, and the last event it dropped. Collaborators
+  see it read-only.
+- **Server:** a migration adds the three switches to `projects` and a `filtered_events`
+  table. `POST /ingest/v1/csp?key=…` takes Content Security Policy reports from browsers
+  (`report-uri` and `report-to`), one issue per blocked source and directive, with the
+  injected code and crawler filters applied; project setup gains a "CSP reports" snippet
+  for projects that run in a browser. Injected code now also covers an extension Safari
+  runs from an app's bundle and the script Facebook's in-app browser adds. The MCP's
+  `get_project` shows the filters and `update_project` switches them.
+- **Importance:** high: it replaces per-app code in every site.
+- **Status:** applied (approved 2026-12-14). Fixtures: Kiln & Clay has dropped events
+  under every filter, Moss & Vine has the crawler filter off; the rest have dropped
+  nothing. Scenario `project-settings-filters`.

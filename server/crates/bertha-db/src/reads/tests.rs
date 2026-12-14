@@ -705,7 +705,12 @@ async fn related_events_stay_in_scope() {
     let (db, fx, _dir) = seeded().await;
     let owner = viewer(&db, "m-owner").await;
     let priya = viewer(&db, "m-priya").await;
-    let keyed = |id: &str| KeyedProject { id: ProjectId(id.into()), key: id.into(), name: id.into() };
+    let keyed = |id: &str| KeyedProject {
+        id: ProjectId(id.into()),
+        key: id.into(),
+        name: id.into(),
+        filters: Default::default(),
+    };
     let at = now_of(&fx) - HOUR;
     let trace = "0af7651916cd43dd8448eb211c80319c";
     let kiln = db.ingest(&keyed("p-kiln"), &[traced(at, 201, Some(trace))]).await.unwrap().remove(0).issue_id;
@@ -787,7 +792,12 @@ async fn traces_place_events_and_stay_in_scope() {
     let (db, fx, _dir) = seeded().await;
     let owner = viewer(&db, "m-owner").await;
     let priya = viewer(&db, "m-priya").await;
-    let keyed = |id: &str| KeyedProject { id: ProjectId(id.into()), key: id.into(), name: id.into() };
+    let keyed = |id: &str| KeyedProject {
+        id: ProjectId(id.into()),
+        key: id.into(),
+        name: id.into(),
+        filters: Default::default(),
+    };
     let at = now_of(&fx) - HOUR;
     let us = at * 1000;
     let trace = "5c0ffee5c0ffee5c0ffee5c0ffee5c0f";
@@ -892,7 +902,7 @@ async fn unnamed_traces_are_swept() {
     db.save_spans(&p, &[unnamed, span("p-kiln", "d000000000000002", None, SpanKind::Server, now * 1000, 1_000)], now)
         .await
         .unwrap();
-    let keyed = KeyedProject { id: p.clone(), key: "p-kiln".into(), name: "kiln".into() };
+    let keyed = KeyedProject { id: p.clone(), key: "p-kiln".into(), name: "kiln".into(), filters: Default::default() };
     db.ingest(&keyed, &[traced(now, 221, Some("5c0ffee5c0ffee5c0ffee5c0ffee5c0f"))]).await.unwrap();
 
     assert_eq!(db.sweep(30 * 24 * HOUR).await.unwrap().spans, 0, "an hour isn't up");
@@ -1064,4 +1074,50 @@ async fn logs_go_after_their_projects_retention() {
     assert_eq!(volume_total(&left.volume), left.total, "the counts went with the lines");
     let usage = db.project_settings(&owner, "p-harbour").await.unwrap().expect("settings").log_usage;
     assert_eq!((usage.lines, usage.bytes, usage.oldest), (0, 0, None));
+}
+
+#[tokio::test]
+async fn filtered_events_are_counted_per_project() {
+    use crate::writes::ingest::Dropped;
+    use bertha_core::filters::InboundFilter;
+
+    let (db, _fx, _dir) = seeded().await;
+    let owner = owner_of(&db).await;
+    let kiln = ProjectId("p-tides".into());
+    let drop =
+        |filter, message: &str| Dropped { filter, message: message.into(), user_agent: Some("Googlebot".into()) };
+
+    let before = db.project_settings(&owner, "p-tides").await.unwrap().expect("settings");
+    assert_eq!(before.filters, Default::default(), "every filter starts on");
+    assert_eq!(before.filtered.iter().map(|f| f.filter).collect::<Vec<_>>(), InboundFilter::ALL);
+    assert!(before.filtered.iter().all(|f| f.dropped_30d == 0 && f.last.is_none()));
+
+    db.record_filtered(&kiln, &[drop(InboundFilter::Crawler, "first"), drop(InboundFilter::Crawler, "second")])
+        .await
+        .unwrap();
+    db.clock().advance(24 * HOUR);
+    db.record_filtered(&kiln, &[drop(InboundFilter::Crawler, &"x".repeat(900))]).await.unwrap();
+
+    let after = db.project_settings(&owner, "p-tides").await.unwrap().expect("settings");
+    let crawler = &after.filtered[1];
+    assert_eq!((crawler.dropped_today, crawler.dropped_30d), (1, 3));
+    let last = crawler.last.as_ref().expect("a sample");
+    assert_eq!(last.message.chars().count(), 300, "the sample is cut");
+    assert_eq!(last.user_agent.as_deref(), Some("Googlebot"));
+    assert_eq!(after.filtered[0].dropped_30d, 0);
+
+    // Another project's page says nothing of it, and a collaborator can't read either.
+    let other = db.project_settings(&owner, "p-harbour").await.unwrap().expect("settings");
+    assert!(other.filtered.iter().all(|f| f.dropped_30d == 0));
+    let priya = viewer(&db, "m-priya").await;
+    assert!(db.project_settings(&priya, "p-tides").await.unwrap().is_none());
+
+    // Counts age out of the 30 days, then housekeeping removes the rows.
+    db.clock().advance(31 * 24 * HOUR);
+    let aged = db.project_settings(&owner, "p-tides").await.unwrap().expect("settings");
+    assert_eq!((aged.filtered[1].dropped_30d, aged.filtered[1].last.is_none()), (0, true));
+    db.clock().advance(40 * 24 * HOUR);
+    db.sweep(90 * 24 * HOUR).await.unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM filtered_events").fetch_one(db.reader()).await.unwrap();
+    assert_eq!(left, 0);
 }

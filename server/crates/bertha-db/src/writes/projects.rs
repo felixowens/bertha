@@ -144,6 +144,9 @@ impl Db {
         }
         let log_min_level = input.logs.as_ref().map(|l| l.min_level.as_str());
         let log_retention_days = input.logs.as_ref().map(|l| i64::from(l.retention_days));
+        let filter_automated_browser = input.filters.map(|f| f.automated_browser);
+        let filter_crawler = input.filters.map(|f| f.crawler);
+        let filter_injected_code = input.filters.map(|f| f.injected_code);
 
         let mut tx = self.write.begin().await?;
         let taken = sqlx::query_scalar!(
@@ -160,7 +163,10 @@ impl Db {
             "UPDATE projects SET name = ?, name_norm = ?, client = ?, url = ?, repo_url = ?, runtimes = ?,
                                  environments = ?, brief = ?, watch_fixes = COALESCE(?, watch_fixes),
                                  log_min_level = COALESCE(?, log_min_level),
-                                 log_retention_days = COALESCE(?, log_retention_days)
+                                 log_retention_days = COALESCE(?, log_retention_days),
+                                 filter_automated_browser = COALESCE(?, filter_automated_browser),
+                                 filter_crawler = COALESCE(?, filter_crawler),
+                                 filter_injected_code = COALESCE(?, filter_injected_code)
              WHERE id = ?",
             name,
             norm,
@@ -173,6 +179,9 @@ impl Db {
             input.watch_fixes,
             log_min_level,
             log_retention_days,
+            filter_automated_browser,
+            filter_crawler,
+            filter_injected_code,
             project_id
         )
         .execute(&mut *tx)

@@ -24,6 +24,7 @@ use crate::stored::StoredEvent;
 use crate::writes::logs::NewLog;
 use crate::writes::spans::{NewSpan, insert_span};
 use crate::{Db, Error, Result};
+use bertha_core::filters::{FilteredSample, InboundFilter, ProjectFilters};
 
 /// The exported fixtures, for tests and `bertha seed --fixtures` without a file.
 #[cfg(any(test, feature = "testing"))]
@@ -57,6 +58,22 @@ pub struct Fixtures {
     /// Project id → what it keeps; the rest keep the default.
     #[serde(default)]
     pub log_settings: BTreeMap<String, ProjectLogSettings>,
+    /// Project id → the inbound filters it has on; the rest have them all.
+    #[serde(default)]
+    pub filter_settings: BTreeMap<String, ProjectFilters>,
+    /// What the filters dropped, a day at a time.
+    #[serde(default)]
+    pub filtered: Vec<FilteredDay>,
+}
+
+/// One day's count for a filter, with the last event it dropped that day.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilteredDay {
+    pub project_id: ProjectId,
+    pub filter: InboundFilter,
+    pub dropped: u32,
+    pub last: FilteredSample,
 }
 
 #[derive(Debug, Deserialize)]
@@ -702,6 +719,36 @@ impl Db {
                 level,
                 days,
                 project
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        for (project, on) in &fx.filter_settings {
+            sqlx::query!(
+                "UPDATE projects SET filter_automated_browser = ?, filter_crawler = ?, filter_injected_code = ?
+                 WHERE id = ?",
+                on.automated_browser,
+                on.crawler,
+                on.injected_code,
+                project
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
+        for d in &fx.filtered {
+            let at = d.last.at.millis().ok_or_else(|| Error::Invalid(format!("{} isn't a time.", d.last.at.0)))?;
+            let (day, filter, dropped) = (at.div_euclid(DAY), d.filter.as_str(), i64::from(d.dropped));
+            sqlx::query!(
+                "INSERT INTO filtered_events (project_id, day, filter, dropped, last_at, last_message, last_user_agent)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+                d.project_id.0,
+                day,
+                filter,
+                dropped,
+                at,
+                d.last.message,
+                d.last.user_agent
             )
             .execute(&mut *tx)
             .await?;

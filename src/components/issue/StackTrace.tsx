@@ -22,7 +22,8 @@ function group(frames: StackFrame[]): Group[] {
 
 /** Code the page didn't load: an extension's, a script Safari hides, or an in-app browser's. The server's tests hold this line to `INJECTED_SCHEMES`. */
 const INJECTED = /^(?:chrome-extension|moz-extension|safari-extension|safari-web-extension|webkit-masked-url|ms-browser-extension|iabjs):\/\//i
-const isInjected = (file: string) => INJECTED.test(file.trimStart())
+const INJECTED_ELSEWHERE = /^file:\/\/.*\.(?:appex|safariextension)\/|^https?:\/\/connect\.facebook\.net\/(?:[^?#]*\/)?pcm\.js(?:[?#]|$)/i
+const isInjected = (file: string) => INJECTED.test(file.trimStart()) || INJECTED_ELSEWHERE.test(file.trimStart())
 
 function where(f: StackFrame) {
   return f.line === null ? "" : `:${f.line}${f.column !== null ? `:${f.column}` : ""}`

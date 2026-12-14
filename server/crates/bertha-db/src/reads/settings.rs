@@ -4,6 +4,7 @@ use bertha_core::domain::{
     AlertDelivery, AlertDestination, AlertRule, AlertTrigger, Environment, LogLevel, ProjectIds, ProjectLogSettings,
     Spike,
 };
+use bertha_core::filters::ProjectFilters;
 use bertha_core::fixes::fix_watching;
 use bertha_core::ids::{AlertRuleId, DestinationId, ProjectId};
 use bertha_core::pages::{AlertsData, ProjectSettings, TeamData};
@@ -24,7 +25,9 @@ impl Db {
         let members = self.all_members().await?.into_iter().filter(|m| m.project_ids.contains(&pid)).collect();
         let brief = self.project_brief(viewer, &pid).await?;
         let kept = sqlx::query!(
-            r#"SELECT watch_fixes AS "watch_fixes: bool", log_min_level, log_retention_days AS "days: i64"
+            r#"SELECT watch_fixes AS "watch_fixes: bool", log_min_level, log_retention_days AS "days: i64",
+                      filter_automated_browser AS "automated_browser: bool", filter_crawler AS "crawler: bool",
+                      filter_injected_code AS "injected_code: bool"
                FROM projects WHERE id = ?"#,
             project_id
         )
@@ -45,6 +48,12 @@ impl Db {
             members,
             logs,
             log_usage: self.log_usage(&pid).await?,
+            filters: ProjectFilters {
+                automated_browser: kept.automated_browser,
+                crawler: kept.crawler,
+                injected_code: kept.injected_code,
+            },
+            filtered: self.filter_usage(&pid).await?,
         }))
     }
 

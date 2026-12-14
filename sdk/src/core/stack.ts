@@ -59,8 +59,10 @@ function cleanFunction(fn: string | undefined): string | undefined {
  * The same list as `INJECTED_SCHEMES` on the server, whose tests hold this line to it.
  */
 const INJECTED = /^(?:chrome-extension|moz-extension|safari-extension|safari-web-extension|webkit-masked-url|ms-browser-extension|iabjs):\/\//i
+/** Injected code with an ordinary scheme: an extension in an app's bundle, and Facebook's in-app `pcm.js`. The server's `INJECTED_ELSEWHERE`. */
+const INJECTED_ELSEWHERE = /^file:\/\/.*\.(?:appex|safariextension)\/|^https?:\/\/connect\.facebook\.net\/(?:[^?#]*\/)?pcm\.js(?:[?#]|$)/i
 
 /** Library code: the server decides the rest from the path. Code with no URL is never the app's bundle. */
 export function isLibrary(file: string): boolean {
-  return file === NO_FILE || file.includes("/node_modules/") || file.startsWith("node:") || file.startsWith("internal/") || INJECTED.test(file)
+  return file === NO_FILE || file.includes("/node_modules/") || file.startsWith("node:") || file.startsWith("internal/") || INJECTED.test(file) || INJECTED_ELSEWHERE.test(file)
 }

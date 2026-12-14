@@ -219,6 +219,20 @@ spans: Array<TraceSpan>,
 truncated: number, };
 
 /**
+ * What one filter dropped from a project.
+ */
+export type FilterUsage = { filter: InboundFilter, droppedToday: number, dropped30d: number, 
+/**
+ * `None` if it dropped nothing in 30 days.
+ */
+last: FilteredSample | null, };
+
+/**
+ * The latest event a filter dropped: enough to see what it's hiding.
+ */
+export type FilteredSample = { at: IsoDate, message: string, userAgent: string | null, };
+
+/**
  * An issue's waiting (or shipped) fix, for the list.
  */
 export type FixClaim = { pr: number | null, state: FixState, };
@@ -251,6 +265,8 @@ problem: string | null, };
 export type FixWatching = "on" | "off" | "no_token" | "not_github" | "no_repo";
 
 export type FrameContext = { startLine: number, lines: Array<string>, highlight: number, };
+
+export type InboundFilter = "automated_browser" | "crawler" | "injected_code";
 
 export type Incident = { id: IncidentId, startedAt: IsoDate, resolvedAt: IsoDate | null, cause: string, failedChecks: number, };
 
@@ -548,6 +564,11 @@ export type ProjectConnection = { at: IsoDate, via: ConnectionVia,
  */
 running: RunningRelease | null, };
 
+/**
+ * Which filters a project has on.
+ */
+export type ProjectFilters = { automatedBrowser: boolean, crawler: boolean, injectedCode: boolean, };
+
 export type ProjectHealth = "down" | "regressed" | "new_issues" | "healthy" | "awaiting_first_event";
 
 export type ProjectId = string;
@@ -564,7 +585,11 @@ watchFixes?: boolean,
 /**
  * What the project keeps of its logs; absent, unchanged.
  */
-logs?: ProjectLogSettings, };
+logs?: ProjectLogSettings, 
+/**
+ * Which inbound filters are on; absent, unchanged.
+ */
+filters?: ProjectFilters, };
 
 export type ProjectLogSettings = { minLevel: LogLevel, 
 /**
@@ -572,7 +597,11 @@ export type ProjectLogSettings = { minLevel: LogLevel,
  */
 retentionDays: number, };
 
-export type ProjectSettings = { project: Project, brief: string | null, watchFixes: boolean, fixWatching: FixWatching, logs: ProjectLogSettings, logUsage: LogUsage, setup: ProjectSetup, 
+export type ProjectSettings = { project: Project, brief: string | null, watchFixes: boolean, fixWatching: FixWatching, logs: ProjectLogSettings, logUsage: LogUsage, filters: ProjectFilters, 
+/**
+ * One per filter, in [`InboundFilter::ALL`]'s order.
+ */
+filtered: Array<FilterUsage>, setup: ProjectSetup, 
 /**
  * Oldest first.
  */

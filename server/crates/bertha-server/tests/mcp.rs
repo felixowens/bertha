@@ -833,6 +833,14 @@ async fn a_browser_event_says_where_and_how_it_surfaced() {
         "commit": { "sha": new, "message": "Show prices with tax", "author": "Ana" } });
     let r = ingest_to(&t, "p-kiln", "upload_key", "/ingest/v1/deploys", deploy).await;
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    // An error thrown wholly inside an extension is dropped unless the project keeps them.
+    let (text, err) =
+        tool(&t, &secret, "update_project", json!({ "project": "kiln", "filter_injected_code": false })).await;
+    assert!(!err, "{text}");
+    assert!(text.contains("changed its filters"), "{text}");
+    assert!(text.contains("- Filter, injected code: off"), "{text}");
+    let crawlers = "- Filter, crawlers: on; dropped 37 today, 397 in 30 days; the last was \"SyntaxError: Unexpected token '<'\" at 2026-10-13T08:54:30";
+    assert!(text.contains(crawlers), "{text}");
     let masked = |f: &str| json!({ "file": "webkit-masked-url://hidden/", "function": f, "line": 1, "column": 2 });
     let browser = json!({
         "timestamp": "2026-10-13T09:00:00Z",

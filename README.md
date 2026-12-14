@@ -101,6 +101,25 @@ The browser SDK sends the page's own requests as spans after an error; servers u
 OpenTelemetry's instrumentation with the SDK's `otlp()` exporter settings (the setup page
 shows the snippet).
 
+### Noise
+
+Every site gets errors that aren't its fault. Each project has three filters, all on
+unless turned off in its settings, that drop a browser's event as it arrives: browsers
+driven by a script (`navigator.webdriver`, or a headless user agent), crawlers by user agent, and errors thrown
+wholly inside code the page didn't load (a browser extension, or the script an in-app
+browser injects). A dropped event makes no issue and sends no alert. The settings page
+counts what each filter dropped and shows the last one, so a filter can be checked. An
+error on the server is kept, whoever made the request.
+
+### CSP reports
+
+Browsers can send what a Content Security Policy blocks straight to bertha, with no
+handler in the app: point the policy's `report-uri`, or a `report-to` endpoint, at
+`/ingest/v1/csp?key=<ingest key>` (`&environment=` and `&release=` are optional; the setup
+page shows the headers). Each blocked source under each directive is its own issue, a
+warning under a report-only policy and an error under an enforced one. Reports about
+extensions and in-app browsers go to the injected code filter.
+
 ## Triage with agents
 
 Most triage happens in Claude Code or Codex: "please triage

@@ -9,6 +9,42 @@ release by itself (see `deploy/README.md`).
 
 ## Unreleased
 
+### Upgrading
+
+- Three inbound filters are on for every project, existing ones included: bertha now
+  drops browser events from automated browsers, from crawlers, and errors thrown wholly
+  inside a browser extension or an in-app browser's script. They no longer make issues or
+  alerts. Project settings → Filters counts what each dropped, shows the last one and
+  turns each off. If your app filters these itself (a crawler list, a `beforeSend` on
+  `navigator.webdriver`), you can delete that.
+
+### bertha
+
+- Project settings has a Filters section: a switch for each inbound filter, what it
+  dropped today and over 30 days, and the last event it dropped with its user agent.
+  Server errors are never filtered.
+- bertha takes Content Security Policy reports straight from browsers. Add the "CSP
+  reports" headers from the project's setup to your policy: `report-uri` (and `report-to`)
+  at `/ingest/v1/csp?key=<ingest key>`. Each blocked source under each directive is its
+  own issue, so resolving one doesn't reopen on another; a report-only policy makes
+  warnings, an enforced one errors. Reports caused by extensions and in-app browsers are
+  dropped by the injected code filter. An app that forwards its own `/csp-report` handler
+  to bertha can drop it.
+- Frames from a Safari extension that runs out of an app's bundle
+  (`file:///Applications/….appex/…`) and from Facebook's in-app `pcm.js` are no longer
+  marked as the app's code, so they stop deciding how an error groups.
+
+### Agents
+
+- `get_project` shows each inbound filter, what it dropped and the last event it dropped.
+  `update_project` turns them on and off with `filter_automated_browsers`,
+  `filter_crawlers` and `filter_injected_code`.
+
+### JavaScript SDK
+
+- Frames from an app-bundled Safari extension and from Facebook's in-app `pcm.js` are
+  marked as not the app's, like other extension frames.
+
 ## 0.14.1 · 2026-12-14
 
 ### bertha

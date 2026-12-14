@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO filtered_events (project_id, day, filter, dropped, last_at, last_message, last_user_agent)\n                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "8ac91f35e45e572d8953160558129772e6c22cd379cec480871afee438bcadb2"
+}

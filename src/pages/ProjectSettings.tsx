@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { cn } from "cn"
 import { KeyRound, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react"
-import type { LogLevel, Monitor, Project, ProjectLogSettings, ProjectSetup } from "../contract/domain"
+import type { FilterUsage, InboundFilter, LogLevel, Monitor, Project, ProjectFilters, ProjectLogSettings, ProjectSetup } from "../contract/domain"
 import type { MonitorInput } from "../contract/actions"
 import type { ProjectSettingsPage } from "../contract/pages"
 import { backend } from "@/data/backend"
@@ -455,6 +455,84 @@ function Logs({ data, onSaved }: { data: Data; onSaved: (logs: ProjectLogSetting
   )
 }
 
+const FILTERS: Record<InboundFilter, { key: keyof ProjectFilters; title: string; drops: string }> = {
+  automated_browser: { key: "automatedBrowser", title: "Automated browsers", drops: "Browsers driven by a script or with nobody at them: test runners, scrapers and headless Chrome." },
+  crawler: { key: "crawler", title: "Crawlers", drops: "Search, link preview and SEO bots, by their user agent." },
+  injected_code: { key: "injectedCode", title: "Injected code", drops: "Errors and CSP reports from code the page didn't load: browser extensions and in-app browsers." },
+}
+
+/** What bertha drops as it arrives because it isn't the app's fault, and how much. */
+function Filters({ data, onSaved }: { data: Data; onSaved: (filters: ProjectFilters) => void }) {
+  const owner = isOwner(useShell())
+  const p = data.project
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const save = async (f: FilterUsage, on: boolean) => {
+    setBusy(true)
+    setError(null)
+    const filters = { ...data.filters, [FILTERS[f.filter].key]: on }
+    try {
+      const r = await backend.updateProject(p.id, { ...inputOf(draftOf(p)), brief: data.brief, filters })
+      if (r.ok) {
+        onSaved(filters)
+        const what = FILTERS[f.filter].title.toLowerCase()
+        toast({ tone: "quiet", body: on ? `Dropping events from ${what}.` : `Keeping events from ${what}.` })
+      } else setError(r.message)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "bertha couldn't save this. Nothing was changed.")
+    }
+    setBusy(false)
+  }
+
+  return (
+    <Block
+      id="filters"
+      title="Filters"
+      intro="Browser events that aren't the app's fault. bertha drops them as they arrive: they make no issues and send no alerts. It keeps a count, and the last one of each."
+    >
+      <ul className="divide-y divide-hairline rounded-lg border border-hairline bg-card">
+        {data.filtered.map((f) => {
+          const { key, title, drops } = FILTERS[f.filter]
+          const on = data.filters[key]
+          return (
+            <li key={f.filter} className="flex flex-col gap-3 px-4 py-3.5">
+              <div className="flex items-start gap-3">
+                {owner && <Switch checked={on} onChange={(v) => !busy && void save(f, v)} label={title} />}
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm text-foreground">
+                    {title}
+                    {!owner && <span className="text-faint"> · {on ? "On" : "Off"}</span>}
+                  </p>
+                  <p className="mt-0.5 text-sm text-pretty text-muted-foreground">{drops}</p>
+                </div>
+                <p className="shrink-0 text-right text-xs text-faint">
+                  <Mono className="text-sm text-foreground">{num(f.droppedToday)}</Mono> today
+                  <br />
+                  <Mono className="text-muted-foreground">{num(f.dropped30d)}</Mono> in 30 days
+                </p>
+              </div>
+              {f.last && (
+                <div className="min-w-0 rounded-md bg-raised px-3 py-2">
+                  <p className="text-xs text-faint">
+                    Last dropped <Mono>{stamp(f.last.at)}</Mono>
+                  </p>
+                  <Mono className="mt-1 block text-xs break-words text-foreground">{f.last.message}</Mono>
+                  {f.last.userAgent && <Mono className="mt-1 block text-xs break-words text-faint">{f.last.userAgent}</Mono>}
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {error && <InlineError>{error}</InlineError>}
+      <p className="text-sm text-pretty text-faint">
+        An error on your server is kept, whoever made the request.{!owner && " Only the owner can change these."}
+      </p>
+    </Block>
+  )
+}
+
 function Monitors({ data, onChange }: { data: Data; onChange: () => void }) {
   const shell = useShell()
   const owner = isOwner(shell)
@@ -779,6 +857,7 @@ export function ProjectSettings({ projectId }: { projectId: string }) {
       <Connection data={data} onRotated={(setup) => page.set((d) => ({ ...d, setup }))} />
       <SourceMaps setup={data.setup} projectKey={p.key} />
       <Logs data={data} onSaved={(logs) => page.set((d) => ({ ...d, logs }))} />
+      <Filters data={data} onSaved={(filters) => page.set((d) => ({ ...d, filters }))} />
       <Monitors data={data} onChange={page.reload} />
       <Members data={data} />
       {isOwner(shell) && <Delete data={data} />}

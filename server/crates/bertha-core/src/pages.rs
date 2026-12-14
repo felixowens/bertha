@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::domain::*;
+use crate::filters::{FilterUsage, ProjectFilters};
 use crate::ids::AlertRuleId;
 use crate::time::IsoDate;
 
@@ -156,6 +157,9 @@ pub struct ProjectSettings {
     pub fix_watching: FixWatching,
     pub logs: ProjectLogSettings,
     pub log_usage: LogUsage,
+    pub filters: ProjectFilters,
+    /// One per filter, in [`InboundFilter::ALL`]'s order.
+    pub filtered: Vec<FilterUsage>,
     pub setup: ProjectSetup,
     /// Oldest first.
     pub monitors: Vec<Monitor>,

@@ -306,6 +306,7 @@ async fn briefs_are_scoped() {
         brief: Some("Moss runs on Fly.".into()),
         watch_fixes: None,
         logs: None,
+        filters: None,
     };
     ok(db.update_project(&owner, "p-moss", &edit).await.unwrap().unwrap());
     let moss = bertha_core::ids::ProjectId("p-moss".into());

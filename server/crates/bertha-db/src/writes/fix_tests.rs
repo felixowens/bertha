@@ -315,6 +315,7 @@ async fn watching_can_be_turned_off_by_the_owner() {
         brief: None,
         watch_fixes: Some(false),
         logs: None,
+        filters: None,
     };
     ok(db.update_project(&owner, &project.id.0, &edit).await.unwrap().unwrap());
     assert!(db.watched_fixes().await.unwrap().iter().all(|f| f.triage_id != triage));
@@ -342,6 +343,7 @@ async fn watching_can_be_turned_off_by_the_owner() {
         brief: None,
         watch_fixes: Some(true),
         logs: None,
+        filters: None,
     };
     match db.update_project(&priya, "p-kiln", &back_on).await.unwrap() {
         Some(Outcome::Failed(UpdateProjectFailure::PermissionDenied, _)) => {}
