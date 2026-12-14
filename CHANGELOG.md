@@ -9,6 +9,8 @@ release by itself (see `deploy/README.md`).
 
 ## Unreleased
 
+## 0.15.0 · 2026-12-14
+
 ### Upgrading
 
 - Three inbound filters are on for every project, existing ones included: bertha now
