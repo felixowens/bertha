@@ -12,7 +12,7 @@ import { fetchTransport, streamGzip } from "../core/transport.ts"
 import type { IngestEvent, Options } from "../core/types.ts"
 import type { IngestFrame } from "../generated/ingest.ts"
 import { VERSION } from "../core/version.ts"
-import { instrumentCallbacks, removeOwnFrames, wasRethrown } from "./callbacks.ts"
+import { HIDDEN, instrumentCallbacks, removeOwnFrames, takeRethrown } from "./callbacks.ts"
 import { type Spans, spans } from "./spans.ts"
 import { userAgent } from "./user-agent.ts"
 
@@ -83,10 +83,11 @@ export function init(options: BrowserOptions): Client | undefined {
   window.addEventListener("error", (e) => {
     // Resource load errors (img, script) bubble here too, without an error object.
     if (!e.error && !e.message) return
+    const thrown = takeRethrown(e)
     client.captureException(
-      e.error ?? errorFromEvent(e),
+      e.error ?? thrown?.value ?? errorFromEvent(e),
       { level: "error", mechanism: { handler: "onerror", handled: false } },
-      wasRethrown(e.error) ? [] : [eventFrame(e)],
+      thrown ? [] : [eventFrame(e)],
     )
   })
   window.addEventListener("unhandledrejection", (e) =>
@@ -168,7 +169,7 @@ function propagateTo(targets: (string | RegExp)[]): Propagate {
 
 /** An error event without an error object; `eventFrame` says where it was. */
 const errorFromEvent = (e: ErrorEvent) =>
-  Object.assign(new Error(e.message), { stack: "" }, /^script error\.?$/i.test(e.message) && { scriptsWithoutCrossorigin: hiddenScripts() })
+  Object.assign(new Error(e.message), { stack: "" }, HIDDEN.test(e.message) && { scriptsWithoutCrossorigin: hiddenScripts() })
 
 /** The page's scripts whose errors the browser hides. None means it was one the page didn't load. */
 export const hiddenScripts = (): string[] =>

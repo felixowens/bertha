@@ -38,6 +38,7 @@ const app = `
 `
 const other = `
   setTimeout(function theirTimer() { throw new Error("their timer") }, 5)
+  setTimeout(function theirTypeError() { null.price }, 5)
   document.addEventListener("app", function theirListener() { throw new Error("their listener") })
   throw new Error("their top level")
 `
@@ -99,6 +100,9 @@ for (const engine of [chromium, firefox, webkit]) {
       expect(top?.function, message).toContain(name)
       expect(top?.file, message).toContain("/other.js")
     }
+    // The engine's own errors too, which Firefox hides even when they're rethrown.
+    const typeError = [...on.values()].find((e) => e.frames[0]?.function?.includes("theirTypeError"))
+    expect(typeError?.message, [...on.keys()].join()).toContain("null")
     // Thrown outside a callback, so it stays hidden, with the script to blame. Firefox shows it.
     const topLevel = on.get("Script error.")?.scripts ?? on.get("their top level")?.frames[0]?.file
     expect(topLevel).toContain("/other.js")

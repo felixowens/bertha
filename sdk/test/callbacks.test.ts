@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { hiddenScripts } from "../src/browser/index.ts"
-import { instrumentCallbacks, removeOwnFrames, wasRethrown } from "../src/browser/callbacks.ts"
+import { instrumentCallbacks, removeOwnFrames, takeRethrown } from "../src/browser/callbacks.ts"
 import { parseStack } from "../src/core/stack.ts"
 import type { IngestEvent } from "../src/core/types.ts"
 
@@ -11,6 +11,8 @@ type Page = {
   setTimeout: (callback: unknown, ms?: number, ...args: unknown[]) => unknown
   requestIdleCallback?: unknown
 }
+
+const reported = (error: unknown) => ({ error, message: String(error), filename: "" })
 
 /** An event target that keeps its listeners as a browser does, and hands errors back. */
 class Target {
@@ -104,8 +106,8 @@ describe("instrumentCallbacks", () => {
       throw error
     })
     expect(tick).toThrow(error)
-    expect(wasRethrown(error)).toBe(true)
-    expect(wasRethrown(error), "only once").toBe(false)
+    expect(takeRethrown(reported(error))?.value).toBe(error)
+    expect(takeRethrown(reported(error)), "only once").toBeUndefined()
 
     let stack: string | undefined
     target.addEventListener("go", function thrower() {
@@ -132,8 +134,23 @@ describe("instrumentCallbacks", () => {
       throw "boom"
     })
     expect(tick).toThrow("boom")
-    expect(wasRethrown("other")).toBe(false)
-    expect(wasRethrown("boom")).toBe(false)
+    expect(takeRethrown(reported("other"))).toBeUndefined()
+    expect(takeRethrown(reported("boom"))).toBeUndefined()
+  })
+
+  it("reads an error Firefox still hides, when it came from the script Firefox names", () => {
+    const { on, tick } = page()
+    const error = Object.assign(new TypeError("null has no price"), { stack: "theirs@https://pay.test/v3.js:1:9" })
+    const hidden = (filename: string) => {
+      on.setTimeout(() => {
+        throw error
+      })
+      expect(tick).toThrow(error)
+      return takeRethrown({ error: undefined, message: "Script error.", filename })
+    }
+    expect(hidden("https://pay.test/v3.js")?.value).toBe(error)
+    expect(hidden("https://other.test/a.js"), "another script").toBeUndefined()
+    expect(hidden(""), "no script named").toBeUndefined()
   })
 
   it("does nothing when it can't read a stack", () => {
