@@ -201,6 +201,9 @@ function SameTrace({ related }: { related: RelatedEvent[] }) {
   )
 }
 
+/** A browser's stand-in for an error it won't show the page. */
+const isHidden = (x: NonNullable<Event["exception"]>) => /^script error\.?$/i.test(x.message.trim()) && x.frames.every((f) => f.line === null)
+
 /** One occurrence in full: the stack, what led up to it, the request and who hit it. */
 export function EventBody({ event, related, projectId, repoUrl, loading }: { event: Event; related: RelatedEvent[]; projectId: string; repoUrl: string | null; loading: boolean }) {
   if (loading) return <EventSkeleton />
@@ -211,11 +214,17 @@ export function EventBody({ event, related, projectId, repoUrl, loading }: { eve
   return (
     <div className="flex flex-col gap-8 animate-in fade-in duration-150">
       <Section title="Stack trace" id="stack" aside={<Surfaced m={event.mechanism} />}>
-        {event.exception && event.exception.frames.length ? (
+        {event.exception && isHidden(event.exception) ? (
+          <div className="rounded-lg border border-dashed border-hairline px-4 py-5 text-sm text-muted-foreground">
+            <span className="text-foreground">The browser hid this error.</span> It came from another origin's script loaded without{" "}
+            <Mono className="text-xs">crossorigin</Mono>, or one an in-app browser or extension injected.
+          </div>
+        ) : event.exception?.frames.length ? (
           <StackTrace key={event.id} frames={event.exception.frames} projectId={projectId} />
         ) : (
           <div className="rounded-lg border border-dashed border-hairline px-4 py-5 text-sm text-muted-foreground">
-            <span className="text-foreground">No stack trace.</span> Reported as a message, not a thrown error.
+            <span className="text-foreground">No stack trace.</span>{" "}
+            {event.exception ? "What was thrown didn't carry one." : "Reported as a message, not a thrown error."}
           </div>
         )}
       </Section>

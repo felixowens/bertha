@@ -121,8 +121,29 @@ export default defineConfig({ plugins: [bertha()] })
   open, so a page that never errors sends none. `spans: false` turns it off.
 
 Frames in browser extensions, in scripts Safari hides (`webkit-masked-url://`) and in
-scripts in-app browsers inject (`iabjs://`) are sent as not the app's code, so bertha can
-say when an error probably isn't yours.
+scripts in-app browsers inject (`iabjs://`, `user-script:2`) are sent as not the app's
+code, so bertha can say when an error probably isn't yours. A page opened inside an app
+like Snapchat or Instagram says so as its browser: `Snapchat 14 (in-app)`.
+
+### Errors the browser hides
+
+A browser reports an error from another origin's script, or one an in-app browser
+injected, as a bare `Script error.` with no stack. The SDK runs `setTimeout`,
+`setInterval`, `requestAnimationFrame`, `requestIdleCallback` and `addEventListener`
+callbacks inside a try/catch that rethrows, so an error thrown in one arrives with its
+message and stack. The SDK's own frames are taken out of every stack, so your errors group
+as they did. `callbacks: false` turns it off. While it's on:
+
+- A debugger set to pause on uncaught errors may stop in the SDK. Ignore-list
+  `@bigbertha/sdk` to stop at the throw.
+- A thrown string or plain object from a callback has no line, only its message. Throw an
+  `Error`.
+- Other `window.onerror` handlers can see the SDK as the event's `filename`. The error
+  object and its stack are unchanged.
+
+What a script throws outside a callback stays hidden. That error lists the page's scripts
+from other origins without `crossorigin` (`scriptsWithoutCrossorigin`): add
+`crossorigin="anonymous"` to each whose server sends `Access-Control-Allow-Origin`.
 
 The plugin turns on hidden source maps if the build has none. It only uploads when
 `BERTHA_UPLOAD_KEY` is set, so local builds stay offline and keep their maps.

@@ -9,6 +9,36 @@ release by itself (see `deploy/README.md`).
 
 ## Unreleased
 
+### Upgrading
+
+- Upgrade bertha before the JavaScript SDK. The SDK now reads errors that used to arrive
+  as `Script error.`, and this bertha drops the ones an in-app browser's script threw. If
+  you ignored a `Script error.` issue, errors it covered from scripts like analytics or
+  payments can arrive as issues of their own.
+
+### bertha
+
+- An error the browser hid (`Script error.`) says so in place of its empty stack.
+- A script an iPhone app injects into its in-app browser (`user-script:2`) counts as
+  injected code, so the injected code filter drops errors thrown wholly inside it.
+
+### Agents
+
+- `get_issue` and `get_event` say when the browser hid an error, and which of the page's
+  scripts could have thrown it.
+
+### JavaScript SDK
+
+- An error thrown in a timer, animation frame or event listener by another origin's
+  script, or one an in-app browser injected, arrives with its message and stack instead of
+  `Script error.`. `callbacks: false` turns this off; the README says what it changes for
+  debuggers and thrown strings.
+- A `Script error.` that's still hidden lists the page's scripts loaded from other origins
+  without `crossorigin`, as `scriptsWithoutCrossorigin`.
+- A page opened inside Snapchat, Instagram, Facebook, Messenger, TikTok, LinkedIn,
+  Pinterest, X or the Google app has the app as its browser, like `Snapchat 14 (in-app)`,
+  where it used to say Safari or Chrome.
+
 ## 0.15.0 · 2026-12-14
 
 ### Upgrading
