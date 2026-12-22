@@ -9,6 +9,8 @@ release by itself (see `deploy/README.md`).
 
 ## Unreleased
 
+## 0.16.1 · 2026-12-22
+
 ### JavaScript SDK
 
 - In Firefox, a `TypeError` or `ReferenceError` thrown in a callback by another origin's
