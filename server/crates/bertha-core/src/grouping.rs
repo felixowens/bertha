@@ -194,12 +194,12 @@ pub const INJECTED_SCHEMES: [&str; 7] = [
 ];
 
 /// Injected code that has an ordinary scheme, as a pattern JavaScript reads too: an
-/// extension Safari runs out of an app's bundle (`file:///Applications/….appex/…`), and
-/// the script Facebook's and Instagram's in-app browsers add to every page. The SDK and
+/// extension Safari runs out of an app's bundle (`file:///Applications/….appex/…`), the
+/// script Facebook's and Instagram's in-app browsers add to every page, and `user-script:2`,
+/// WebKit's name for a script the app around the page injected on iOS. The SDK and
 /// the app each declare `const INJECTED_ELSEWHERE = /…/i` with this source; a test below
 /// holds them to it.
-pub const INJECTED_ELSEWHERE: &str =
-    r"^file:\/\/.*\.(?:appex|safariextension)\/|^https?:\/\/connect\.facebook\.net\/(?:[^?#]*\/)?pcm\.js(?:[?#]|$)";
+pub const INJECTED_ELSEWHERE: &str = r"^file:\/\/.*\.(?:appex|safariextension)\/|^https?:\/\/connect\.facebook\.net\/(?:[^?#]*\/)?pcm\.js(?:[?#]|$)|^user-script:\d+$";
 
 static ELSEWHERE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(&format!("(?i){INJECTED_ELSEWHERE}")).expect("valid regex"));
@@ -387,6 +387,7 @@ mod tests {
             "file:///Applications/Some.app/Contents/PlugIns/Ext.appex/Contents/Resources/content.js",
             "https://connect.facebook.net/en_US/pcm.js",
             "https://connect.facebook.net/pcm.js?v=2",
+            "user-script:2",
         ] {
             assert!(is_injected(file), "{file}");
             assert!(!guess_in_app(file), "{file}");
@@ -397,6 +398,8 @@ mod tests {
             "https://connect.facebook.net.evil.example/en_US/pcm.js",
             "https://kiln.example/connect.facebook.net/pcm.js",
             "https://connect.facebook.net/en_US/pcm.json",
+            "https://kiln.example/user-script:2",
+            "user-script.js",
         ] {
             assert!(!is_injected(file), "{file}");
         }

@@ -59,8 +59,8 @@ function cleanFunction(fn: string | undefined): string | undefined {
  * The same list as `INJECTED_SCHEMES` on the server, whose tests hold this line to it.
  */
 const INJECTED = /^(?:chrome-extension|moz-extension|safari-extension|safari-web-extension|webkit-masked-url|ms-browser-extension|iabjs):\/\//i
-/** Injected code with an ordinary scheme: an extension in an app's bundle, and Facebook's in-app `pcm.js`. The server's `INJECTED_ELSEWHERE`. */
-const INJECTED_ELSEWHERE = /^file:\/\/.*\.(?:appex|safariextension)\/|^https?:\/\/connect\.facebook\.net\/(?:[^?#]*\/)?pcm\.js(?:[?#]|$)/i
+/** Injected code with an ordinary scheme: an extension in an app's bundle, Facebook's in-app `pcm.js`, and `user-script:2`, Safari's name for a script the app around the page injected. The server's `INJECTED_ELSEWHERE`. */
+const INJECTED_ELSEWHERE = /^file:\/\/.*\.(?:appex|safariextension)\/|^https?:\/\/connect\.facebook\.net\/(?:[^?#]*\/)?pcm\.js(?:[?#]|$)|^user-script:\d+$/i
 
 /** Library code: the server decides the rest from the path. Code with no URL is never the app's bundle. */
 export function isLibrary(file: string): boolean {

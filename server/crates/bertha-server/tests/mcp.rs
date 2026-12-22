@@ -1196,3 +1196,40 @@ async fn setting_up_is_the_owners_alone() {
         "a collaborator can check theirs, as in the app: {text}"
     );
 }
+
+#[tokio::test]
+async fn an_error_the_browser_hid_says_so() {
+    let t = app().await;
+    let (secret, _) = token(&t, OWNER, "claude on laptop").await;
+    let hidden = |minute: usize, scripts: Value| {
+        json!({
+            "timestamp": format!("2026-10-13T09:0{minute}:00Z"),
+            "exception": { "type": "Error", "message": "Script error.", "data": scripts,
+                "frames": [{ "file": "<anonymous>", "inApp": false }] },
+        })
+    };
+    for (minute, (scripts, said)) in [
+        (json!({ "scriptsWithoutCrossorigin": "[]" }), "so it was probably injected"),
+        (json!({ "scriptsWithoutCrossorigin": "[\"https://js.pay.test/v3/\"]" }), "Add `crossorigin` to each"),
+        (json!({}), "JavaScript SDKs after 0.15 read most of these errors"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let sdk = json!({ "name": "bertha.browser", "version": "0.15.0" });
+        let r = ingest(&t, "/ingest/v1/events", json!({ "sdk": sdk, "events": [hidden(minute, scripts)] })).await;
+        assert_eq!(r.status, StatusCode::ACCEPTED, "{:?}", r.body);
+        let id = issue_named(&t, &secret, "Script error").await;
+        let mut text = String::new();
+        for _ in 0..200 {
+            text = tool(&t, &secret, "get_issue", json!({ "issue": id })).await.0;
+            if text.contains(said) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(text.contains("The browser hid this error"), "{text}");
+        assert!(text.contains(said), "missing {said:?}:\n{text}");
+        assert!(!text.contains("No frame is the project's code"), "{text}");
+    }
+}

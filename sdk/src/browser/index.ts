@@ -12,6 +12,7 @@ import { fetchTransport, streamGzip } from "../core/transport.ts"
 import type { IngestEvent, Options } from "../core/types.ts"
 import type { IngestFrame } from "../generated/ingest.ts"
 import { VERSION } from "../core/version.ts"
+import { instrumentCallbacks, removeOwnFrames, wasRethrown } from "./callbacks.ts"
 import { type Spans, spans } from "./spans.ts"
 import { userAgent } from "./user-agent.ts"
 
@@ -34,6 +35,12 @@ export interface BrowserOptions extends Options {
    * had an error, so its waterfall shows what the browser did. On by default.
    */
   spans?: boolean
+  /**
+   * Run the page's timers, animation frames and event listeners inside a try/catch that
+   * rethrows, so an error another origin's script throws in one arrives with its message
+   * and stack instead of "Script error.". On by default.
+   */
+  callbacks?: boolean
 }
 
 let installed = false
@@ -63,6 +70,7 @@ export function init(options: BrowserOptions): Client | undefined {
     { ...userAgent(navigator.userAgent), userAgent: navigator.userAgent },
     undefined,
     (event) => {
+      removeOwnFrames(event)
       enrich(event, options.sendIp !== false)
       recorder?.errored()
     },
@@ -78,7 +86,7 @@ export function init(options: BrowserOptions): Client | undefined {
     client.captureException(
       e.error ?? errorFromEvent(e),
       { level: "error", mechanism: { handler: "onerror", handled: false } },
-      [eventFrame(e)],
+      wasRethrown(e.error) ? [] : [eventFrame(e)],
     )
   })
   window.addEventListener("unhandledrejection", (e) =>
@@ -106,6 +114,7 @@ export function init(options: BrowserOptions): Client | undefined {
   if (on.navigation) instrumentHistory(crumb)
   if (on.click) instrumentClicks(crumb)
   if (on.console || options.captureConsole) instrumentConsole(on.console)
+  if (options.callbacks !== false) instrumentCallbacks(window)
   return client
 }
 
@@ -158,7 +167,15 @@ function propagateTo(targets: (string | RegExp)[]): Propagate {
 }
 
 /** An error event without an error object; `eventFrame` says where it was. */
-const errorFromEvent = (e: ErrorEvent) => Object.assign(new Error(e.message), { stack: "" })
+const errorFromEvent = (e: ErrorEvent) =>
+  Object.assign(new Error(e.message), { stack: "" }, /^script error\.?$/i.test(e.message) && { scriptsWithoutCrossorigin: hiddenScripts() })
+
+/** The page's scripts whose errors the browser hides. None means it was one the page didn't load. */
+export const hiddenScripts = (): string[] =>
+  Array.from(document.scripts)
+    .filter((s) => /^https?:/.test(s.src) && s.crossOrigin === null && new URL(s.src).origin !== location.origin)
+    .slice(0, 10)
+    .map((s) => scrubUrl(s.src))
 
 /**
  * Where an uncaught error was thrown, from the event, for when its stack gives no frames.

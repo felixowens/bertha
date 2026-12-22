@@ -1,5 +1,18 @@
 // Just enough user-agent reading to tag events by browser and OS.
 
+/** Apps that open links in a browser of their own, which can inject scripts into the page. */
+const APPS: [RegExp, string][] = [
+  [/Snapchat\/(\d+)/, "Snapchat"],
+  [/Instagram (\d+)/, "Instagram"],
+  [/(?:MessengerForiOS|Orca-Android).*?FBAV\/(\d+)/, "Messenger"],
+  [/FB(?:AN|_IAB)\/.*?FBAV\/(\d+)/, "Facebook"],
+  [/musical_ly|trill_|BytedanceWebview/, "TikTok"],
+  [/LinkedInApp/, "LinkedIn"],
+  [/\[Pinterest\//, "Pinterest"],
+  [/Twitter for iPhone|TwitterAndroid/, "X"],
+  [/GSA\/(\d+)/, "Google app"],
+]
+
 const BROWSERS: [RegExp, string][] = [
   [/Edg(?:e|A|iOS)?\/(\d+)/, "Edge"],
   [/OPR\/(\d+)/, "Opera"],
@@ -13,13 +26,9 @@ const BROWSERS: [RegExp, string][] = [
 
 export function userAgent(ua: string): { browser?: string; os?: string } {
   const out: { browser?: string; os?: string } = {}
-  for (const [re, name] of BROWSERS) {
-    const m = re.exec(ua)
-    if (m) {
-      out.browser = `${name} ${m[1]}`
-      break
-    }
-  }
+  const app = first(APPS, ua)
+  const browser = app ? `${app} (in-app)` : first(BROWSERS, ua)
+  if (browser) out.browser = browser
   const ios = /(?:iPhone|iPad|iPod).*? OS (\d+)/.exec(ua)
   const android = /Android (\d+)/.exec(ua)
   const mac = /Mac OS X (\d+)[._](\d+)/.exec(ua)
@@ -31,4 +40,13 @@ export function userAgent(ua: string): { browser?: string; os?: string } {
   else if (/CrOS/.test(ua)) out.os = "ChromeOS"
   else if (/Linux/.test(ua)) out.os = "Linux"
   return out
+}
+
+/** The first name that matches, with its major version when the pattern reads one. */
+function first(names: [RegExp, string][], ua: string): string | undefined {
+  for (const [re, name] of names) {
+    const m = re.exec(ua)
+    if (m) return m[1] ? `${name} ${m[1]}` : name
+  }
+  return undefined
 }

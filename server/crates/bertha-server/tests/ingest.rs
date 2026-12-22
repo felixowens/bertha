@@ -60,16 +60,23 @@ fn thrown(message: &str) -> Value {
 
 /// Waits for the worker: the issue whose message matches, once it exists.
 async fn issue_named(t: &TestApp, cookie: &str, message: &str) -> Value {
+    issue_with_events(t, cookie, message, 1).await
+}
+
+/// Events sent in separate requests can be written separately, so wait for all of them.
+async fn issue_with_events(t: &TestApp, cookie: &str, message: &str, at_least: u64) -> Value {
     let mut filter = all_issues();
     filter["query"] = json!(message);
     for _ in 0..200 {
         let r = t.post("/api/v1/issues/query", Some(cookie), json!({ "filter": filter })).await;
-        if let Some(i) = r.body["issues"].as_array().and_then(|a| a.iter().find(|i| i["message"] == message)) {
+        if let Some(i) = r.body["issues"].as_array().and_then(|a| a.iter().find(|i| i["message"] == message))
+            && i["eventCount"].as_u64().unwrap() >= at_least
+        {
             return i.clone();
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("no issue named {message:?} was ingested");
+    panic!("no issue named {message:?} got {at_least} events");
 }
 
 #[tokio::test]
@@ -878,7 +885,7 @@ async fn csp_reports_become_issues() {
     let r = csp(&t, &path, "application/csp-report", BOT, report("data", "img-src")).await;
     assert_eq!(r.status, StatusCode::NO_CONTENT);
 
-    let font = issue_named(&t, &c, "CSP violation: https://fonts.example/a.woff2 under font-src").await;
+    let font = issue_with_events(&t, &c, "CSP violation: https://fonts.example/a.woff2 under font-src", 2).await;
     assert_eq!(font["eventCount"], 2, "the query string doesn't split it");
     assert_eq!(font["level"], "warning", "report-only blocked nothing");
     let eval = issue_named(&t, &c, "CSP violation: eval under script-src").await;

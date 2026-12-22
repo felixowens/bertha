@@ -6,10 +6,10 @@ use std::fmt::Write;
 
 use bertha_core::domain::{
     Activity, AgentReport, AgentReportKind, AgentReportOutcome, AlertDestination, AlertRule, AlertTrigger, Commit,
-    Event, EventContext, EventCursor, EventLogs, EventTrace, FixState, FixWatch, Issue, IssueStatus, IssueSummary, Kpi,
-    LogLine, LogList, LogPatternList, LogScope, Mechanism, Monitor, Navigation, Project, ProjectIds, ProjectSetup,
-    RelatedEvent, Release, ReleaseSource, RequestInfo, Runtime, Snooze, SpanStatus, StackFrame, TimeRange, TimeSeries,
-    TraceSpan, Triage, TriageOutcome, TriageState, UptimeCheck,
+    Event, EventContext, EventCursor, EventException, EventLogs, EventTrace, FixState, FixWatch, Issue, IssueStatus,
+    IssueSummary, Kpi, LogLine, LogList, LogPatternList, LogScope, Mechanism, Monitor, Navigation, Project, ProjectIds,
+    ProjectSetup, RelatedEvent, Release, ReleaseSource, RequestInfo, Runtime, Snooze, SpanStatus, StackFrame,
+    TimeRange, TimeSeries, TraceSpan, Triage, TriageOutcome, TriageState, UptimeCheck,
 };
 use bertha_core::fixes::not_watched;
 use bertha_core::grouping::is_injected;
@@ -344,7 +344,11 @@ pub fn event(
                 fence(&mut out, x.message.trim());
             }
             line!(out);
-            frames(&mut out, &x.frames);
+            if hidden_by_browser(x) {
+                hidden(&mut out, x);
+            } else {
+                frames(&mut out, &x.frames);
+            }
             if !x.data.is_empty() {
                 line!(out);
                 line!(out, "The error's own fields:");
@@ -380,6 +384,39 @@ pub fn event(
     out
 }
 
+/// A browser's stand-in for an error it won't show the page, with nothing to read.
+fn hidden_by_browser(x: &EventException) -> bool {
+    x.message.trim().trim_end_matches('.').eq_ignore_ascii_case("script error")
+        && x.frames.iter().all(|f| f.line.is_none())
+}
+
+fn hidden(out: &mut String, x: &EventException) {
+    line!(
+        out,
+        "The browser hid this error, so there is no real message or stack. It does that for a script from another \
+         origin loaded without `crossorigin`, and for one an in-app browser or an extension injected."
+    );
+    match x.data.get(HIDDEN_SCRIPTS).map(String::as_str) {
+        Some("[]") => line!(
+            out,
+            "The page had no such script of its own, so it was probably injected: check the browser and breadcrumbs \
+             before changing anything."
+        ),
+        Some(_) => line!(
+            out,
+            "`{HIDDEN_SCRIPTS}` below lists the page's own candidates. Add `crossorigin` to each whose server sends \
+             `Access-Control-Allow-Origin`, and the next error says what it is."
+        ),
+        None => line!(
+            out,
+            "JavaScript SDKs after 0.15 read most of these errors, and list the page's candidates for the rest."
+        ),
+    }
+}
+
+/// The field the browser SDK adds to a hidden error.
+const HIDDEN_SCRIPTS: &str = "scriptsWithoutCrossorigin";
+
 fn frames(out: &mut String, frames: &[StackFrame]) {
     if frames.is_empty() {
         line!(out, "The exception came without frames.");
@@ -393,7 +430,7 @@ fn frames(out: &mut String, frames: &[StackFrame]) {
         line!(
             out,
             "Every frame is in code the page didn't load: a browser extension, a script the browser hides \
-             (webkit-masked-url) or an in-app browser's (iabjs). This is probably not the app's code; check the \
+             (webkit-masked-url) or an in-app browser's (iabjs, user-script). This is probably not the app's code; check the \
              page state and breadcrumbs before changing anything."
         );
     }
