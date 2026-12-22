@@ -9,6 +9,8 @@ release by itself (see `deploy/README.md`).
 
 ## Unreleased
 
+## 0.16.0 · 2026-12-22
+
 ### Upgrading
 
 - Upgrade bertha before the JavaScript SDK. The SDK now reads errors that used to arrive
