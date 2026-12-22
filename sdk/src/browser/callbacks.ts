@@ -81,14 +81,21 @@ export function instrumentCallbacks(on: Callbacks): void {
   }
 }
 
+/** The message a browser gives an error it hides. */
+export const HIDDEN = /^script error\.?$/i
+
 /**
- * Whether an uncaught error came through a wrapper, so the browser's location for it is
- * this file's. An error with a stack doesn't need one; a thrown string has nothing better.
+ * What a callback threw, when this uncaught error is that. The browser's location for it is
+ * then this file's: an error with a stack doesn't need one, a thrown string has nothing better.
  */
-export function wasRethrown(error: unknown): boolean {
-  const was = !!rethrown && Object.is(rethrown.value, error)
+export function takeRethrown(e: Pick<ErrorEvent, "error" | "message" | "filename">): { value: unknown } | undefined {
+  const last = rethrown
   rethrown = undefined
-  return was
+  if (!last || Object.is(last.value, e.error)) return last
+  // Firefox still hides an error the engine made (a TypeError) in another origin's script,
+  // but names the script. Matching it keeps out one that a caller of ours swallowed.
+  const stack = (last.value as Error | null | undefined)?.stack
+  if (HIDDEN.test(e.message) && e.filename && typeof stack === "string" && stack.includes(e.filename)) return last
 }
 
 /** Takes this file's frames out of an event's stacks, leaving them as the page's code made them. */

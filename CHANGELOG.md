@@ -9,6 +9,12 @@ release by itself (see `deploy/README.md`).
 
 ## Unreleased
 
+### JavaScript SDK
+
+- In Firefox, a `TypeError` or `ReferenceError` thrown in a callback by another origin's
+  script arrives with its message and stack too. 0.16.0 only read errors the script made
+  itself, with `new Error()`.
+
 ## 0.16.0 · 2026-12-22
 
 ### Upgrading
