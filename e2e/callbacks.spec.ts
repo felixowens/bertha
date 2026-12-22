@@ -14,6 +14,9 @@ import { chromium, expect, firefox, test, webkit, type BrowserType } from "@play
 type Frame = { file: string; function?: string; line?: number; column?: number }
 type Sent = { message: string; frames: Frame[]; scripts?: string }
 
+/** The SDK's own copy. Typed here because the type check runs without the SDK's packages. */
+type Esbuild = { build(options: object): Promise<{ outputFiles: { text: string }[] }> }
+
 const SDK = resolve(import.meta.dirname, "../sdk")
 
 const app = `
@@ -44,7 +47,7 @@ let close = () => {}
 let url = ""
 
 test.beforeAll(async () => {
-  const { build } = createRequire(resolve(SDK, "package.json"))("esbuild") as typeof import("../sdk/node_modules/esbuild")
+  const { build } = createRequire(resolve(SDK, "package.json"))("esbuild") as Esbuild
   const out = await build({
     stdin: { contents: app, resolveDir: SDK },
     alias: { "@sdk/browser": resolve(SDK, "src/browser/index.ts") },
